@@ -1,0 +1,515 @@
+% \section{Method}
+% \label{sec:method}
+
+% \subsection{Problem: Privilege-Induced Style Drift}
+% \label{sec:drift}
+
+% \begin{wrapfigure}{r}{0.42\linewidth}
+%   \centering
+%   \vspace{-\baselineskip}
+%   \includegraphics[width=\linewidth]{figs/hist_ec_task_vs_style_singlepair.pdf}
+%   \caption{Per-rollout mean $|e_{c,t}|$ on style vs.\ task tokens. The
+%   privilege shifts most of its influence onto style tokens
+%   ($0.263$ vs.\ $0.083$).}
+%   \label{fig:ec-task-vs-style}
+%   \vspace{-\baselineskip}
+% \end{wrapfigure}
+
+% Existing OPSD methods derive their signal from
+% $e_{c,t}=\log\pi_T(y_t\mid x,y^*_c,y_{<t})-\log\pi_S(y_t\mid x,y_{<t})$,
+% where $T$ and $S$ are the same model with and without the privileged
+% context $y^*_c$. Conditioning on a verified solution does sharpen the
+% teacher on correctness-bearing tokens, but it simultaneously induces a
+% systematic, correctness-orthogonal shift in generative behavior: the
+% privileged teacher adopts shorter, more assertive phrasings, suppresses
+% exploratory hedges, and reallocates probability mass toward formatting and
+% discourse tokens. We call this parasitic component
+% \emph{privilege-induced style drift}. 
+
+% \paragraph{The signal is dominated by style tokens.}
+% To quantify the drift, we take math reasoning as a representative case and
+% partition the vocabulary into a \emph{task} set of content-bearing tokens
+% (numerals, operators, and mathematical symbols) and a \emph{style} set of
+% formatting and discourse markers (e.g.\ ``Wait'', ``Therefore'',
+% ``\textbackslash n\textbackslash n''). The full partitioning procedure is
+% detailed in Appendix~\ref{app:vocab-split}.
+% For each sampled rollout we compute the per-rollout mean of $|e_{c,t}|$
+% separately over its task tokens and over its style tokens, and plot the two
+% resulting distributions in Figure~\ref{fig:ec-task-vs-style}. The
+% distributions are cleanly separated: the style-token mean ($0.263$) exceeds
+% the task-token mean ($0.083$) by roughly $3\times$, with almost no overlap.
+% In other words, the privileged conditioning concentrates the overwhelming
+% majority of its influence on stylistic tokens while diluting the signal on
+% the correctness-bearing tokens that actually determine the answer. As we show
+% empirically in Section~\ref{sec:experiment}, this skew is not benign: it
+% destabilizes optimization and manifests as entropy explosion and collapsing
+% response length in existing OPSD methods.
+
+
+% \subsection{Overview of RLCSD}
+% \label{sec:method-overview}
+
+% Building on the diagnosis of privilege-induced style drift in Section~\ref{sec:drift}, RLCSD constructs a clean, token-level supervision signal by contrastive cancellation across symmetrically-formatted privileged contexts and uses it to modulate the verifier-derived advantage in a GRPO objective. Figure~\ref{fig:method-pipeline} illustrates the full pipeline, which consists of three stages:
+% \begin{itemize}
+%     \item \textbf{Stage 1: Rollout Sampling and Partitioning.} For each query, the model samples a group of rollouts, which are then partitioned by the verifier into a correct subset and an incorrect subset.
+%     \item \textbf{Stage 2: Constructing the Contrastive Token-Level Signal.} From the subsets produced in Stage 1, we draw a positive hint and a set of negative hints, and feed each hint to the teacher under an identical prompt template. The contrastive difference between the positive and the negative branches yields a per-token signal $e_{\text{ctr},t}$ on sampled tokens in which the privilege-induced stylistic component cancels exactly, leaving only the contribution genuinely attributable to task correctness. Moreover, we introduce two design refinements, marginalizing over $K$ negative hints and excluding the current student rollout from the hint pool, both detailed in \S\ref{sec:method-ectr}.
+%     \item \textbf{Stage 3: Modulating the Outcome Advantage and Aggregating the Loss.} We convert $e_{\text{ctr},t}$ into a bounded per-token modulation $r_t$ and apply it to $A_{\text{ORM}}$ through clamping and masking, yielding a two-path PPO-style clipped aggregated loss~\citep{schulman2017proximal}.
+% \end{itemize}
+
+% The remainder of this section details each stage: privileged context construction (\S\ref{sec:method-hints}), construction of the contrastive token-level signal (\S\ref{sec:method-ectr}), verifier-anchored modulation of the advantage (\S\ref{sec:method-mod}), and the final two-path loss (\S\ref{sec:method-loss}).
+
+% \begin{figure}[t]
+%     \centering
+%     \includegraphics[width=\linewidth]{figs/RLCSD.pdf}
+%     \caption{Overview of RLCSD. \textbf{Stage 1} samples a group of rollouts and partitions them by the verifier into correct ($\mathcal{G}^+$) and incorrect ($\mathcal{G}^-$) subsets. \textbf{Stage 2} feeds a positive hint and $K$ negative hints to the teacher under an identical template; their difference yields the contrastive signal $e_{\mathrm{ctr},t}$, in which privilege-induced style drift cancels. \textbf{Stage 3} converts $e_{\mathrm{ctr},t}$ into a bounded modulation $r_t$, applies it to the verifier advantage $A_{\mathrm{ORM}}$ with a sign-preserving clamp, and aggregates a two-path clipped loss.}
+%     \label{fig:method-pipeline}
+% \end{figure}
+
+% \subsection{Constructing Privileged Contexts from Group Rollouts}
+% \label{sec:method-hints}
+
+% For each query $x$, we follow the GRPO sampling protocol and draw a group of $G$ rollouts $\{y^{(g)}\}_{g=1}^G$ from the student policy $\pi_S$. A rule-based verifier assigns each rollout a binary reward: $r=1$ if the extracted answer matches the ground truth and $r=0$ otherwise\footnote{All training tasks in our experiments use binary (0/1) rewards. For math tasks the verifier extracts the $\backslash$\texttt{boxed\{\}} answer and checks equivalence; for Knights-and-Knaves it parses the assignment list.}. This partitions the group into a correct subset $\mathcal{G}^+$ and an incorrect subset $\mathcal{G}^-$. Groups for which either subset is empty are discarded; this discards no useful training signal, because a uniform-outcome group already yields zero advantage under GRPO's group-relative normalization.
+
+% \paragraph{Symmetric prompt templates for positive and negative hints.}
+% From each non-discarded group we form a \emph{positive privileged context} from a rollout in $\mathcal{G}^+$ and a \emph{negative privileged context} from a rollout in $\mathcal{G}^-$. Each hint is wrapped in an identical prompt template consisting of (i) the original problem statement, (ii) the sibling rollout's full reasoning trace, (iii) the extracted final answer, and (iv) a continuation instruction that transitions from the reference block to the teacher's own response. Critically, the template makes no distinction between correct and incorrect hints. A negative hint is presented to the teacher with the same ``Reference Solution'' framing and the same ``Correct final answer'' label as a positive hint, so that the teacher treats both as ground-truth references and produces token-level distributions that differ \emph{only} in what the reference happens to say.
+
+% \begin{tcolorbox}[
+%     colback=purple!5!white,
+%     colframe=richpurple!80!black,
+%     boxrule=1pt,
+%     arc=2mm,
+%     left=3mm, right=3mm, top=2mm, bottom=2mm,
+%     fonttitle=\bfseries,
+%     title=\textbf{Teacher Privileged Prompt Template}
+% ]
+% \texttt{Problem: \{problem\}}\\[4pt]
+% \texttt{Here is a reference solution to this problem:}\\[4pt]
+% \texttt{\textcolor{teal}{=== Reference Solution Begin ===}}\\[4pt]
+% \texttt{\{sibling rollout text\}}\\[2pt]
+% \texttt{Correct final answer: \{extracted answer\}}\\[4pt]
+% \texttt{\textcolor{teal}{=== Reference Solution End ===}}\\[4pt]
+% \texttt{After reading the reference solution above, make sure you understand the reasoning behind each step.}
+% \texttt{Please reason step by step, and put your final answer within} $\backslash$\texttt{boxed\{\}}\texttt{.}
+% \end{tcolorbox}
+
+% \paragraph{Why this design yields a reliable contrastive signal.}
+% Because the template is byte-for-byte identical between positive and negative hints, any privilege-induced stylistic shift in the teacher's output is shared across both branches and cancels in the subtraction $e_{\text{ctr},t}$. What survives is the teacher's response to the \emph{content} of the reference solution, that is, whether it points toward the correct answer.                                  
+
+% \subsection{Contrastive Token-Level Signal}
+% \label{sec:method-ectr}
+
+% \subsubsection{Design Choices in Selecting Reference Solutions for the Privileged Context}
+
+% \paragraph{The vanilla form of $e_{\text{ctr},t}$.}
+% The most vanilla instantiation of the contrastive signal proceeds in three steps. First, a positive hint $y_c^*$ is sampled uniformly at random from $\mathcal{G}^+$, and the teacher--student log-probability difference under this hint is computed as $e_{c,t} = \log \pi_T(y_t \mid x, y_c^*, y_{<t}) - \log \pi_S(y_t \mid x, y_{<t})$. Second, a single negative hint $y_w^*$ is sampled uniformly at random from $\mathcal{G}^-$, and the analogous quantity is computed as $
+% e_{w,t} = \log \pi_T(y_t \mid x, y_w^*, y_{<t}) - \log \pi_S(y_t \mid x, y_{<t})$. The contrastive signal is then defined as their difference:
+% \begin{equation}
+%     e_{\text{ctr},t}^{\textcolor{naivered}{(\text{vanilla})}} = e_{c,t} - e_{w,t} = \log \pi_T(y_t \mid x, y_c^*, y_{<t}) - \log \pi_T(y_t \mid x, y_w^*, y_{<t}), \quad y_c^* \sim \mathcal{G}^+, \; y_w^* \sim \mathcal{G}^-.
+% \end{equation}
+% This vanilla formulation suffers from two structural problems as follows.
+
+% \begin{table}[t]
+% \caption{Behavior of the naive contrastive signal $e_{\text{ctr},t}^{(\text{Naive})}$ across three sampling cases. Arrows indicate the sign of each quantity: $\uparrow$ positive, $\downarrow$ negative. The first two cases yield a $e_{\text{ctr},t}$ that aligns with the verifier (\textcolor{cleanGreen}{\checkmark}), but the third case is the failure mode (\textcolor{naivered}{\ding{55}}): when $y_w^*$ does not share $y$'s error type, the negative branch $e_{w,t}$ no longer reliably endorses $y$'s tokens, and $e_{\text{ctr},t}$ loses its directional anchor.}
+% \centering
+% \small
+% \begin{tabular}{l l c c c}
+% \toprule
+% $y$ & $y_w^*$ relative to $y$ & $e_{c,t}$ & $e_{w,t}$ & $e_{\text{ctr},t}$ \\
+% \midrule
+% correct   & ---               & $\uparrow$  & $\downarrow$ & $\uparrow$ \quad\textcolor{cleanGreen}{\checkmark} \\
+% \midrule
+% incorrect & similar error     & $\downarrow$ & $\uparrow$  & $\downarrow$ \quad\textcolor{cleanGreen}{\checkmark} \\
+% incorrect & dissimilar error  & $\downarrow$ & $?$ & $?$ \quad\textcolor{naivered}{\ding{55}} \\
+% \bottomrule
+% \end{tabular}
+% \label{tab:naive-failure-cases}
+% \end{table}
+
+% \begin{figure}[t]
+%     \centering
+%     \includegraphics[width=1.0\linewidth]{figs/failure_mode_1.pdf}
+%     \caption{Rollout-level mean of $e_{\text{ctr},t}$, computed with one positive hint and one or more negative hints. The positive hint is a randomly sampled correct sibling in all three panels; the panels differ in the rollout type and the negative-hint strategy. \textbf{Left:} correct rollouts with a single randomly sampled negative hint, illustrating the expected positive signal of Case~1. \textbf{Middle:} incorrect rollouts with a single LLM-judged least-similar negative hint (the worst case, Case~3). \textbf{Right:} incorrect rollouts with $K$-marginalized negative hints.}
+% \label{fig:naive-failure-1}
+% \end{figure}
+
+% \paragraph{Failure mode 1: noisy negative-hint contrast.}
+% Correct solutions tend to converge to a small set of canonical strategies, whereas incorrect solutions diverge across many distinct error modes. Whether the optimization direction induced by naive contrastive signal aligns with the verifier therefore depends on whether $y$ and the sampled $y_w^*$ share a comparable error type. Table~\ref{tab:naive-failure-cases} enumerates the three resulting cases:
+% \begin{itemize}
+%     \item \textbf{Correct $y$.} The teacher endorses each token in $y$ under $y_c^*$ (driving $e_{c,t}$ up) and conflicts under $y_w^*$ (driving $e_{w,t}$ down), giving a strongly positive $e_{\text{ctr},t}$ that matches the verifier.
+%     \item \textbf{Incorrect $y$ with similar-error $y_w^*$.} Symmetrically, $e_{c,t}$ drops and $e_{w,t}$ rises, giving a strongly negative $e_{\text{ctr},t}$ that again matches the verifier.
+%     \item \textbf{Incorrect $y$ with dissimilar-error $y_w^*$.} $e_{c,t}$ still drops, but because $y_w^*$ commits a different mistake from $y$, the teacher does not endorse $y$'s tokens under it either; $e_{w,t}$ loses its expected positive sign, and $e_{\text{ctr},t}$ can carry either sign.
+% \end{itemize}
+% The third case is the failure mode, a substantial fraction of incorrect rollouts end up with their tokens overall encouraged rather than penalized, injecting substantial noise into the optimization. As a remedy, actively selecting an error-matched negative hint via online LLM-as-judge scoring is prohibitively expensive at RL-training scale; \textbf{so we instead marginalize over $K$ independently sampled negative hints, taking their probability-mean as the negative branch}. This spreads the teacher's mass across the error modes of $\mathcal{G}^-$ rather than betting on a single one.
+
+% \begin{wrapfigure}{r}{0.42\linewidth}
+%   \centering
+%   \vspace{-\baselineskip}
+%   \includegraphics[width=\linewidth]{figs/hist_ectr_task_vs_style.pdf}
+%   % TODO: 在 |e_ctr| 上重跑同一分析的图
+%   \caption{Task/style analysis on $|e_{\mathrm{ctr},t}|$. The style--task gap
+%   shrinks markedly relative to $|e_c|$ (Figure~\ref{fig:ec-task-vs-style}),
+%   indicating the contrast suppresses the style component and yields a cleaner
+%   signal.}
+%   \label{fig:ctr-clean}
+%   \vspace{-\baselineskip}
+% \end{wrapfigure}
+
+% Figure~\ref{fig:naive-failure-1} confirms this empirically through rollout-level means of $e_{\text{ctr},t}$. Correct rollouts produce a cleanly positive signal (left, frac~$>0$~=~0.989), validating Case~1. To isolate Case~3, the middle panel uses the least-similar negative hint per incorrect $y$ (selected offline by an LLM judge): the signal is centered at zero, with roughly half the rollouts bearing the wrong sign. $K$-marginalization (right) restores a cleanly negative-skewed signal, reducing the wrong-sign rate from 51\% to under 8\%.
+
+% \begin{figure}[t]
+%     \centering
+%     \includegraphics[width=1.0\linewidth]{figs/failure_mode_2.pdf}
+%     \caption{Distribution of teacher token probabilities $P_T(y_t \mid x, \text{hint}, y_{<t})$ under different hint sources, for correct (top) and incorrect (bottom) rollouts. Using a sibling hint leaves the distribution close to the no-hint case, whereas including the rollout itself as the hint shifts mass toward over-confident, high-probability tokens, motivating its exclusion from the hint pool.}
+% \label{fig:naive-failure-2}
+% \end{figure}
+
+% \paragraph{Failure mode 2: self-referential collapse.} Sampling a hint uniformly from $\mathcal{G}^+$ or $\mathcal{G}^-$ may select the target rollout $y$ itself. Conditioning the teacher on $y$ as its own hint, however, shifts its distribution toward extreme over-confidence, making the training signal overly sharp and destroying the token-level uniqueness that $e_{\mathrm{ctr},t}$ is meant to capture. As shown in Figure~\ref{fig:naive-failure-2}, for correct rollouts a sibling hint leaves the overall distribution largely unchanged, whereas using the rollout itself as the hint raises the fraction of high-probability tokens ($P_T > 1-10^{-5}$) by roughly 30\%. For incorrect rollouts, $K$-marginalization mitigates this effect, but including the rollout itself among the $K$ candidates still increases the high-probability fraction slightly (by about 10\%). To avoid this, we exclude the target rollout $y$ from the hint pool, drawing both positive and negative hints from its siblings $\mathcal{G}^{\pm}\setminus\{y\}$.
+
+
+% \paragraph{Final $e_{\mathrm{ctr},t}$.}
+
+% Combining the two refinements above, the final contrastive signal is
+% \begin{equation}
+% \small
+% e_{\mathrm{ctr},t} = \log \pi_T(y_t \mid x, y_c^*, y_{<t})
+% - \log \frac{1}{K}\sum_{k=1}^{K} \pi_T(y_t \mid x, y_{w,k}^*, y_{<t}),
+% \quad y_c^* \sim \mathcal{G}^+\!\setminus\!\{y\}, \;
+% \{y_{w,k}^*\}_{k=1}^{K} \sim \mathcal{G}^-\!\setminus\!\{y\}.
+% \label{eq:final-ectr}
+% \end{equation}
+% Since the shared template makes the privilege-induced style component common
+% to both branches, the subtraction cancels it. Repeating the task/style
+% analysis of Section~\ref{sec:drift} on $|e_{\mathrm{ctr},t}|$
+% (Figure~\ref{fig:ctr-clean}) confirms this: the style--task separation seen
+% under $|e_c|$ is substantially reduced, leaving a cleaner correctness signal.
+
+
+% \subsection{Verifier-Anchored Modulation of the Advantage}
+% \label{sec:method-mod}
+
+% Drawing on the ideas behind Xiaomi MiMo's OPD algorithm~\citep{xiao2026mimo} and RLSD~\citep{yang2026self}, we do not treat the teacher–student log-probability gap as the sole source of learning signal, since the advantage $A_{ORM}$ that GRPO derives from the final outcome reward is both valuable and verifiable. We therefore treat $e_{\text{ctr},t}$ as a token-level modulation applied uniquely to $A_{ORM}$. The specific procedure is as follows.
+
+% \paragraph{Soft normalization and rescaling.}
+% Raw $e_{\text{ctr},t}$ values can be heavy-tailed, with occasional outlier tokens producing values that would dominate the optimization. We first squash them through a hyperbolic tangent and then rescale the result by a factor $\lambda$:
+% \begin{equation}
+% r_t = \lambda\tanh\!\left(\frac{e_{\text{ctr},t}}{\tau}\right) \in (-\lambda, \lambda),
+% \end{equation}
+
+% where $\tau$ controls the soft-threshold slope and $\lambda$ sets the overall scale.
+
+% \paragraph{Token-level mask.}
+% Many tokens carry an $r_t$ whose absolute value is very small; these can be regarded as noise. We therefore apply a token-level mask to single out the subset of tokens carrying contrastive signal strong enough to warrant modulation, and only these tokens have their advantage modulated by $r_t$:
+% \begin{equation}
+% m_t = \mathbb{1}(|r_t| > \delta).
+% \end{equation}
+% Empirically, $m_t = 1$ for roughly 20\% to 30\% of tokens, consistent with the observation that a small fraction of high-influence tokens determines the outcome of long reasoning chains.
+
+% \paragraph{Sign-preserving clamp.}
+% For the tokens selected for modulation, we add $r_t$ to the GRPO advantage $A_{\text{ORM}}$ broadcast to token $t$ and clamp the result so that it retains the sign of $A_{\text{ORM}}$:
+% \begin{equation}
+% \label{eq:samesign}
+% \tilde{A}_t =
+% \begin{cases}
+% \max(0, \, A_{\text{ORM}} + r_t) & \text{if } A_{\text{ORM}} \ge 0, \\
+% \min(0, \, A_{\text{ORM}} + r_t) & \text{if } A_{\text{ORM}} < 0.
+% \end{cases}
+% \end{equation}
+% This safeguard prevents the contrastive modulation from reversing the verifier-determined direction at any individual token.
+
+% \subsection{Two-Path Loss Aggregation}
+% \label{sec:method-loss}
+% The final RLCSD objective combines two PPO-style clipped surrogate losses~\citep{schulman2017proximal}, one for unmodulated tokens ($m_t = 0$) and one for modulated tokens ($m_t = 1$). Let $\rho_t(\theta) = \dfrac{\pi_\theta(y_t \mid y_{<t}, x)}{\pi_{\theta_{\text{old}}}(y_t \mid y_{<t}, x)}$ denote the per-token importance ratio, and write the clipped surrogate for a token with advantage $A$ as
+% \begin{equation}
+% g_t(A; \theta) = \min\!\Big( \rho_t(\theta)\, A, \; \operatorname{clip}\!\big(\rho_t(\theta),\, 1-\epsilon,\, 1+\epsilon\big)\, A \Big).
+% \end{equation}
+% The objective then averages this surrogate \emph{independently} over each token subset:
+% \begin{equation}
+% \label{eq:rlcsd-loss}
+% \mathcal{L}_{\text{RLCSD}}(\theta) =
+% \frac{1}{\lvert \mathcal{U} \rvert} \sum_{t \in \mathcal{U}} g_t\!\left(A_{\text{ORM}}; \theta\right)
+% \;+\; \eta \cdot \frac{1}{\lvert \mathcal{M} \rvert} \sum_{t \in \mathcal{M}} g_t\!\left(\tilde{A}_t; \theta\right),
+% \end{equation}
+% where $\mathcal{U} = \{t : m_t = 0\}$ and $\mathcal{M} = \{t : m_t = 1\}$ are the unmodulated and modulated token sets, and $\eta$ controls the relative weight of the modulated path.
+
+% The choice to normalize each path independently, rather than taking a single global mean over all tokens, \emph{decouples} the strength of the contrastive modulation from the masked-token fraction $|\mathcal{M}|/N$. Under a single global average, the modulated path would enter the total loss with an effective weight of $|\mathcal{M}|/N$ on its mean surrogate; since this fraction is both modest (20\%--30\%) and varies across batches and training steps, the modulation's influence would not only be attenuated but, more problematically, would drift with a quantity we do not control. Independent normalization makes $\eta$ the sole determinant of the modulated path's contribution, turning it into an \emph{explicit, stable} hyperparameter rather than an implicit by-product of how many tokens clear the threshold $\delta$.
+
+
+
+%%%%%%%%新版本%%%%%%%%%%%%%%%%
+\section{Method}
+\label{sec:method}
+
+\subsection{Problem: Privilege-Induced Style Drift}
+\label{sec:drift}
+
+\begin{wrapfigure}{r}{0.42\linewidth}
+  \centering
+  \vspace{-\baselineskip}
+  \includegraphics[width=\linewidth]{figs/hist_ec_task_vs_style_singlepair.pdf}
+  \caption{Per-rollout mean $|e_{c,t}|$ on style vs.\ task tokens. The
+  privilege shifts most of its influence onto style tokens
+  ($0.263$ vs.\ $0.083$).}
+  \label{fig:ec-task-vs-style}
+  \vspace{-10pt}
+\end{wrapfigure}
+
+Existing OPSD methods derive their signal from
+$e_{c,t}=\log\pi_T(y_t\mid x,y^*_c,y_{<t})-\log\pi_S(y_t\mid x,y_{<t})$,
+where $T$ and $S$ are the same model with and without the privileged
+context $y^*_c$. Conditioning on a verified solution does sharpen the
+teacher on correctness-bearing tokens, but it simultaneously induces a
+systematic, correctness-orthogonal shift in generative behavior: the
+privileged teacher adopts shorter, more assertive phrasings, suppresses
+exploratory hedges, and reallocates probability mass toward formatting and
+discourse tokens. We call this parasitic component
+\emph{privilege-induced style drift}. 
+
+\paragraph{The signal is dominated by style tokens.}
+To quantify the drift, we take math reasoning as a representative case and
+partition the vocabulary into a \emph{task} set of content-bearing tokens
+(numerals, operators, and mathematical symbols) and a \emph{style} set of
+formatting and discourse markers (e.g.\ ``Wait'', ``Therefore'',
+``\textbackslash n\textbackslash n''). The full partitioning procedure is
+detailed in Appendix~\ref{app:vocab-split}.
+For each sampled rollout we compute the per-rollout mean of $|e_{c,t}|$
+separately over its task tokens and over its style tokens, and plot the two
+resulting distributions in Figure~\ref{fig:ec-task-vs-style}. The
+distributions are cleanly separated: the style-token mean ($0.263$) exceeds
+the task-token mean ($0.083$) by roughly $3\times$, with almost no overlap.
+In other words, the privileged conditioning concentrates the overwhelming
+majority of its influence on stylistic tokens while diluting the signal on
+the correctness-bearing tokens that actually determine the answer. As we show
+empirically in Section~\ref{sec:experiment}, this skew is not benign: in existing OPSD methods it manifests as two distinct failure modes—entropy-driven training instability, often accompanied by response-length explosion, and premature response-length shrinkage.
+
+
+\subsection{Overview of RLCSD}
+\label{sec:method-overview}
+
+Building on the diagnosis of privilege-induced style drift in Section~\ref{sec:drift}, RLCSD constructs a clean, token-level supervision signal by contrastive cancellation across symmetrically-formatted privileged contexts and uses it to modulate the verifier-derived advantage in a GRPO objective. Figure~\ref{fig:method-pipeline} illustrates the full pipeline, which consists of three stages:
+\begin{itemize}
+    \item \textbf{Stage 1: Rollout Sampling and Partitioning.} For each query, the model samples a group of rollouts, which are then partitioned by the verifier into a correct subset and an incorrect subset.
+    \item \textbf{Stage 2: Constructing the Contrastive Token-Level Signal.} From the subsets produced in Stage 1, we draw a positive hint and a set of negative hints, and feed each hint to the teacher under an identical prompt template. 
+    The contrastive difference between the positive and the negative branches yields a per-token signal $e_{\text{ctr},t}$ on sampled tokens in which the shared stylistic component is substantially reduced, leaving a signal that is more strongly tied to task correctness.
+    Moreover, we introduce two design refinements, marginalizing over $K$ negative hints and excluding the current student rollout from the hint pool, both detailed in \S\ref{sec:method-ectr}.
+    \item \textbf{Stage 3: Modulating the Outcome Advantage and Aggregating the Loss.} We convert $e_{\text{ctr},t}$ into a bounded per-token modulation $r_t$ and apply it to $A_{\text{ORM}}$ through clamping and masking, yielding a two-path PPO-style clipped aggregated loss~\citep{schulman2017proximal}.
+\end{itemize}
+
+The remainder of this section details each stage: privileged context construction (\S\ref{sec:method-hints}), construction of the contrastive token-level signal (\S\ref{sec:method-ectr}), verifier-anchored modulation of the advantage (\S\ref{sec:method-mod}), and the final two-path loss (\S\ref{sec:method-loss}).
+
+\begin{figure}[t]
+    \centering
+    \includegraphics[width=\linewidth]{figs/RLCSD.pdf}
+    \caption{Overview of RLCSD. \textbf{Stage 1} samples a group of rollouts and partitions them by the verifier into correct ($\mathcal{G}^+$) and incorrect ($\mathcal{G}^-$) subsets. \textbf{Stage 2} feeds a positive hint and $K$ negative hints to the teacher under an identical template; their difference yields the contrastive signal $e_{\mathrm{ctr},t}$, their difference yields the contrastive signal $e_{\mathrm{ctr},t}$, in which the shared privilege-induced style component is substantially suppressed. \textbf{Stage 3} converts $e_{\mathrm{ctr},t}$ into a bounded modulation $r_t$, applies it to the verifier advantage $A_{\mathrm{ORM}}$ with a sign-preserving clamp, and aggregates a two-path clipped loss.}
+    \label{fig:method-pipeline}
+\end{figure}
+
+\subsection{Constructing Privileged Contexts from Group Rollouts}
+\label{sec:method-hints}
+
+For each query $x$, we follow the GRPO sampling protocol and draw a group of $G$ rollouts $\{y^{(g)}\}_{g=1}^G$ from the student policy $\pi_S$. A rule-based verifier assigns each rollout a binary reward: $r=1$ if the extracted answer matches the ground truth and $r=0$ otherwise\footnote{All training tasks in our experiments use binary (0/1) rewards. For math tasks the verifier extracts the $\backslash$\texttt{boxed\{\}} answer and checks equivalence; for Knights-and-Knaves it parses the assignment list.}. This partitions the group into a correct subset $\mathcal{G}^+$ and an incorrect subset $\mathcal{G}^-$. Groups for which either subset is empty are discarded; this discards no useful training signal, because a uniform-outcome group already yields zero advantage under GRPO's group-relative normalization.
+
+\paragraph{Symmetric prompt templates for positive and negative hints.}
+From each non-discarded group we form a \emph{positive privileged context} from a rollout in $\mathcal{G}^+$ and a \emph{negative privileged context} from a rollout in $\mathcal{G}^-$. Each hint is wrapped in an identical prompt template consisting of (i) the original problem statement, (ii) the sibling rollout's full reasoning trace, (iii) the extracted final answer, and (iv) a continuation instruction that transitions from the reference block to the teacher's own response. The template used in our main experiments is shown below. Critically, the template makes no distinction between correct and incorrect hints: a negative hint is presented with the same ``Reference Solution'' framing and ``Correct final answer'' label as a positive one, so the teacher treats both as ground-truth references and produces distributions that differ \emph{only} in what the reference says. Because the template is byte-for-byte identical across the two branches, the privilege-induced stylistic shift is more likely to be shared between them and therefore partially cancels in the subtraction $e_{\text{ctr},t}$, leaving the signal more task-bearing in practice.
+
+\begin{tcolorbox}[
+    colback=purple!5!white,
+    colframe=richpurple!80!black,
+    boxrule=1pt,
+    arc=2mm,
+    left=3mm, right=3mm, top=2mm, bottom=2mm,
+    fonttitle=\bfseries,
+    title=\textbf{Teacher Privileged Prompt Template}
+]
+\texttt{Problem: \{problem\}}\\[4pt]
+\texttt{Here is a reference solution to this problem:}\\[4pt]
+\texttt{\textcolor{teal}{=== Reference Solution Begin ===}}\\[4pt]
+\texttt{\{sibling rollout text\}}\\[2pt]
+\texttt{Correct final answer: \{extracted answer\}}\\[4pt]
+\texttt{\textcolor{teal}{=== Reference Solution End ===}}\\[4pt]
+\texttt{After reading the reference solution above, make sure you understand the reasoning behind each step.}
+\texttt{Please reason step by step, and put your final answer within} $\backslash$\texttt{boxed\{\}}\texttt{.}
+\end{tcolorbox}
+
+\subsection{Contrastive Token-Level Signal}
+\label{sec:method-ectr}
+
+\paragraph{The vanilla form of $e_{\text{ctr},t}$.}
+The most vanilla instantiation of the contrastive signal samples a positive hint $y_c^*$ uniformly from $\mathcal{G}^+$ and a single negative hint $y_w^*$ uniformly from $\mathcal{G}^-$, and takes the difference of the two teacher--student log-probability gaps:
+\begin{equation}
+    e_{\text{ctr},t}^{\textcolor{naivered}{(\text{vanilla})}} = e_{c,t} - e_{w,t} = \log \pi_T(y_t \mid x, y_c^*, y_{<t}) - \log \pi_T(y_t \mid x, y_w^*, y_{<t}), \quad y_c^* \sim \mathcal{G}^+, \; y_w^* \sim \mathcal{G}^-.
+\end{equation}
+This vanilla form suffers from two structural problems, which motivate two corresponding refinements.
+
+\begin{wrapfigure}{r}{0.42\linewidth}
+  \centering
+  \vspace{-\baselineskip}
+  \includegraphics[width=\linewidth]{figs/hist_ectr_task_vs_style.pdf}
+  \caption{Task/style analysis on $|e_{\mathrm{ctr},t}|$. The style--task gap
+  shrinks markedly relative to $|e_c|$ (Figure~\ref{fig:ec-task-vs-style}),
+  indicating the contrast suppresses the style component and yields a cleaner
+  signal.}
+  \label{fig:ctr-clean}
+  \vspace{-20pt}
+\end{wrapfigure}
+
+\paragraph{Refinement 1: $K$-marginalized negative hints.}
+A direct use of the vanilla contrast is unstable because incorrect solutions are highly heterogeneous: for an incorrect target rollout $y$, a randomly sampled negative hint $y_w^*$ may correspond to a very different error type, in which case the teacher conditioned on $y_w^*$ does not reliably endorse the tokens of $y$. The negative branch then ceases to provide a stable counter-signal, weakening the directional consistency of $e^{(\mathrm{vanilla})}_{\mathrm{ctr},t}$ and injecting noise into training. To address this, instead of conditioning on a single incorrect rollout, we sample $K$ negative hints independently from $G^-$ and average their probabilities in the negative branch. This replaces a brittle one-to-one contrast with a more stable estimate against the error distribution represented by the group. Empirical evidence is provided in Appendix~\ref{app:negative-hint}.
+
+\paragraph{Refinement 2: excluding the target rollout from the hint pool.}
+Sampling a hint uniformly from $\mathcal{G}^{\pm}$ may select the target rollout $y$ itself. Conditioning the teacher on $y$ as its own hint shifts its distribution toward extreme over-confidence, making the signal overly sharp and destroying the token-level uniqueness $e_{\text{ctr},t}$ is meant to capture. We therefore \textbf{exclude $y$ from the hint pool}, drawing both positive and negative hints from its siblings $\mathcal{G}^{\pm}\setminus\{y\}$; Appendix~\ref{app:self-hint} quantifies the over-confidence effect that motivates this choice.
+
+\paragraph{Final $e_{\mathrm{ctr},t}$ and its effect.}
+Combining the two refinements, the final contrastive signal is
+\begin{equation}
+\small
+e_{\mathrm{ctr},t} = \log \pi_T(y_t \mid x, y_c^*, y_{<t})
+- \log \frac{1}{K}\sum_{k=1}^{K} \pi_T(y_t \mid x, y_{w,k}^*, y_{<t}),
+\quad y_c^* \sim \mathcal{G}^+\!\setminus\!\{y\}, \;
+\{y_{w,k}^*\}_{k=1}^{K} \sim \mathcal{G}^-\!\setminus\!\{y\}.
+\label{eq:final-ectr}
+\end{equation}
+Since the shared template makes the privilege-induced style component more similar across the two branches, the subtraction suppresses this shared component, leaving the signal more task-bearing. Repeating the task/style analysis of Section~\ref{sec:drift} on
+$|e_{\mathrm{ctr},t}|$ (Figure~\ref{fig:ctr-clean}) confirms this: the
+style--task separation seen under $|e_c|$ (Figure~\ref{fig:ec-task-vs-style})
+is substantially reduced, shifting weight onto the task-bearing tokens that
+determine the answer.
+
+
+\subsection{Verifier-Anchored Modulation of the Advantage}
+\label{sec:method-mod}
+
+\paragraph{Outcome-level GRPO advantage.}
+For each query $x$, GRPO samples a group of $G$ rollouts
+$\{y^{(g)}\}_{g=1}^{G}$ from the old policy $\pi_{\theta_{\text{old}}}$.
+A verifier assigns each rollout an outcome reward
+$R^{(g)} \in \{0,1\}$. The outcome-level advantage is then computed
+by group-relative normalization:
+\begin{equation}
+\label{eq:aorm}
+A_{\text{ORM}}^{(g)}
+=
+\frac{
+R^{(g)} - \frac{1}{G}\sum_{j=1}^{G} R^{(j)}
+}{
+\sqrt{\frac{1}{G}\sum_{j=1}^{G}
+\left(R^{(j)} - \frac{1}{G}\sum_{\ell=1}^{G} R^{(\ell)}\right)^2}
++ \epsilon_{\text{adv}}
+}.
+\end{equation}
+This scalar advantage is broadcast to all tokens in rollout $y^{(g)}$.
+Thus, $A_{\text{ORM}}^{(g)}$ provides a verifier-grounded trajectory-level
+update direction, but it does not distinguish which intermediate tokens
+are responsible for the final outcome.
+
+Drawing on the ideas behind Xiaomi MiMo's OPD algorithm~\citep{xiao2026mimo} and RLSD~\citep{yang2026self}, we do not treat the teacher--student log-probability gap as the sole source of learning signal. Instead, we use the verifier-derived $A_{\text{ORM}}$ as the anchor that determines the update direction, and use the contrastive token-level signal $e_{\text{ctr},t}$ only to modulate its magnitude at selected tokens. The specific procedure is as follows.
+
+\paragraph{Soft normalization and rescaling.}
+Raw $e_{\text{ctr},t}$ values can be heavy-tailed, with occasional outlier tokens producing values that would dominate the optimization. We first squash them through a hyperbolic tangent and then rescale the result by a factor $\lambda$:
+\begin{equation}
+\label{eq:rt}
+r_t = \lambda\tanh\!\left(\frac{e_{\text{ctr},t}}{\tau}\right) \in (-\lambda, \lambda),
+\end{equation}
+where $\tau$ controls the soft-threshold slope and $\lambda$ sets the overall scale.
+
+\paragraph{Token-level mask.}
+Many tokens carry an $r_t$ whose absolute value is very small; these can be regarded as noise. We therefore apply a token-level mask to single out the subset of tokens carrying contrastive signal strong enough to warrant modulation, and only these tokens have their advantage modulated by $r_t$:
+\begin{equation}
+\label{eq:mt}
+m_t = \mathbb{1}(|r_t| > \delta).
+\end{equation}
+Empirically, $m_t = 1$ for roughly 20\% to 30\% of tokens, consistent with the observation that a small fraction of high-influence tokens determines the outcome of long reasoning chains.
+
+\paragraph{Sign-preserving clamp.}
+For the tokens selected for modulation, we add $r_t$ to the GRPO advantage $A_{\text{ORM}}$ broadcast to token $t$ and clamp the result so that it retains the sign of $A_{\text{ORM}}$:
+\begin{equation}
+\label{eq:samesign}
+\tilde{A}_t =
+\begin{cases}
+\max(0, \, A_{\text{ORM}} + r_t) & \text{if } A_{\text{ORM}} \ge 0, \\
+\min(0, \, A_{\text{ORM}} + r_t) & \text{if } A_{\text{ORM}} < 0.
+\end{cases}
+\end{equation}
+This safeguard prevents the contrastive modulation from reversing the verifier-determined direction at any individual token.
+
+\subsection{Two-Path Loss Aggregation}
+\label{sec:method-loss}
+
+We write the RLCSD optimization target as a PPO-style clipped surrogate
+objective to be maximized; in implementation, we minimize its negative
+as the training loss. The objective contains two paths: an unmodulated
+path for tokens with $m_t=0$, which uses the original outcome-level
+advantage $A_{\text{ORM}}$, and a modulated path for tokens with $m_t=1$,
+which uses the sign-preserving modulated advantage $\tilde{A}_t$.
+
+For rollout $y^{(g)}$, let
+\begin{equation}
+\rho_{g,t}(\theta)
+=
+\frac{
+\pi_\theta(y^{(g)}_t \mid x, y^{(g)}_{<t})
+}{
+\pi_{\theta_{\text{old}}}(y^{(g)}_t \mid x, y^{(g)}_{<t})
+}
+\end{equation}
+denote the per-token importance ratio. For a token with advantage $A$,
+we define the clipped surrogate contribution as
+\begin{equation}
+\label{eq:clip-surrogate}
+g_{g,t}(A; \theta)
+=
+\min\!\Big(
+\rho_{g,t}(\theta) A,\;
+\operatorname{clip}\!\big(\rho_{g,t}(\theta), 1-\epsilon, 1+\epsilon\big) A
+\Big).
+\end{equation}
+
+For each rollout $y^{(g)}$, define the unmodulated and modulated token
+sets as
+\begin{equation}
+\mathcal{U}^{(g)} = \{t : m^{(g)}_t = 0\},
+\qquad
+\mathcal{M}^{(g)} = \{t : m^{(g)}_t = 1\}.
+\end{equation}
+The rollout-level RLCSD surrogate objective averages the two paths
+independently:
+\begin{equation}
+\label{eq:rlcsd-rollout-obj}
+J_{\text{RLCSD}}^{(g)}(\theta)
+=
+\frac{1}{|\mathcal{U}^{(g)}|}
+\sum_{t \in \mathcal{U}^{(g)}}
+g_{g,t}\!\left(A_{\text{ORM}}^{(g)}; \theta\right)
++
+\eta \cdot
+\frac{1}{|\mathcal{M}^{(g)}|}
+\sum_{t \in \mathcal{M}^{(g)}}
+g_{g,t}\!\left(\tilde{A}^{(g)}_t; \theta\right),
+\end{equation}
+where $\eta$ controls the relative weight of the modulated path.
+In the rare case that either token set is empty, the corresponding
+path is omitted from the rollout-level objective.
+
+Finally, the full query-level objective averages over the sampled group,
+and the population objective averages over training queries:
+\begin{equation}
+\label{eq:rlcsd-full-obj}
+J_{\text{RLCSD}}(\theta)
+=
+\mathbb{E}_{x \sim \mathcal{D}}
+\left[
+\frac{1}{G}
+\sum_{g=1}^{G}
+J_{\text{RLCSD}}^{(g)}(\theta)
+\right].
+\end{equation}
+The training loss minimized in implementation is the negative of this
+maximization objective:
+\begin{equation}
+\label{eq:rlcsd-loss}
+\mathcal{L}_{\text{RLCSD}}(\theta)
+=
+- J_{\text{RLCSD}}(\theta).
+\end{equation}
+
+The choice to normalize the two paths independently within each rollout, rather than taking a single global mean over all tokens, is essential for preserving the influence of the contrastively modulated tokens. In practice, only about 20\%--30\% of tokens satisfy $m_t=1$; under a single global average, the modulated path would therefore contribute only in proportion to this small fraction and be easily overwhelmed by the unmodulated tokens. As a result, the token-level contrastive signal would be diluted, and the objective would drift toward plain GRPO, losing the fine-grained credit assignment that motivates RLCSD. Independent normalization avoids this dilution: it decouples the strength of the modulated path from the masked-token ratio $|\mathcal{M}^{(g)}|/|y^{(g)}|$, and makes $\eta$ the sole, explicit control over how much the contrastive signal contributes to training.
+

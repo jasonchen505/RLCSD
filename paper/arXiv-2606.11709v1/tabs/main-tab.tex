@@ -1,0 +1,91 @@
+\begin{table}[t]
+\centering
+\caption{Main results across model scales. Math reasoning (AMC23, AIME24, AIME25) is reported as mean@12; logical reasoning (Knight-and-Knaves) is reported as pass@1, with 4--8 Roles as the in-domain (ID) setting and 9 Roles, 10 Roles, and 11 Roles as out-of-domain (OOD) settings. \textbf{Bold} marks the best result in each block, and \underline{underline} marks the second-highest result; \textcolor{green!50!black}{green subscripts} denote the gain of RLCSD over the Base model.}
+\label{tab:main}
+\setlength{\tabcolsep}{4pt}
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{llcccc ccccc}
+\toprule
+& & \multicolumn{4}{c}{\textbf{Math Reasoning} (mean@12)} & \multicolumn{5}{c}{\textbf{Logical Reasoning: Knight-and-Knaves} (pass@1)} \\
+\cmidrule(lr){3-6}\cmidrule(lr){7-11}
+\textbf{Model} & \textbf{Method} & AMC23 & AIME24 & AIME25 & Avg. & 4--8 Roles & 9 Roles & 10 Roles & 11 Roles & Avg. \\
+\midrule
+\multirow{7}{*}{Qwen3-1.7B}
+ & Base  & 74.1 & 48.3 & 33.3 & 51.9 & 63.2 & 53.0 & 43.0 & 31.0 & 47.6 \\
+ & GRPO  & \underline{76.6} & \underline{51.6} & 37.2 & \underline{55.1} & \underline{67.4} & 59.0 & 52.0 & 34.0 & \underline{53.1} \\
+ & OPSD  & 76.3 & 50.8 & \underline{37.7} & 54.9 & 64.4 & 55.0 & 52.0 & 32.0 & 50.9 \\
+ & SDPO  & 72.9 & 42.2 & 33.6 & 49.6 & \underline{67.4} & \underline{61.0} & \underline{54.0} & 30.0 & \underline{53.1} \\
+ & SRPO  & 73.2 & 43.6 & 34.4 & 50.4 & 64.4 & 58.0 & 47.0 & 33.0 & 50.6 \\
+ & RLSD  & 73.9 & 46.1 & 36.9 & 52.3 & 66.8 & 59.0 & 50.0 & \underline{35.0} & 52.7 \\
+ \rowcolor{gray!30}
+ & \textbf{RLCSD (Ours)}
+   & \textbf{77.2}$_{\textcolor{green!50!black}{+3.1}}$
+   & \textbf{53.1}$_{\textcolor{green!50!black}{+4.8}}$
+   & \textbf{38.3}$_{\textcolor{green!50!black}{+5.0}}$
+   & \textbf{56.2}$_{\textcolor{green!50!black}{+4.3}}$
+   & \textbf{70.0}$_{\textcolor{green!50!black}{+6.8}}$
+   & \textbf{63.0}$_{\textcolor{green!50!black}{+10.0}}$
+   & \textbf{63.0}$_{\textcolor{green!50!black}{+20.0}}$
+   & \textbf{38.0}$_{\textcolor{green!50!black}{+7.0}}$
+   & \textbf{58.5}$_{\textcolor{green!50!black}{+10.9}}$ \\
+\midrule
+\multirow{7}{*}{Qwen3-4B}
+ & Base  & 88.6 & 72.5 & 65.3 & 75.5 & 73.2 & 67.0 & 58.0 & 42.0 & 60.1 \\
+ & GRPO  & 89.1 & \textbf{75.8} & 66.1 & \underline{77.0} & 75.4 & 71.0 & 61.0 & 45.0 & 63.1 \\
+ & OPSD  & \underline{89.4} & 74.2 & \underline{67.5} & \underline{77.0} & 73.4 & 71.0 & 62.0 & 42.0 & 62.1 \\
+ & SDPO  & 88.3 & 68.3 & 64.4 & 73.7 & 74.4 & \underline{72.0} & 62.0 & 45.0 & 63.4 \\
+ & SRPO  & 87.9 & 71.4 & 64.7 & 74.7 & 75.0 & 71.0 & 61.0 & 45.0 & 63.0 \\
+ & RLSD  & 86.9 & 71.2 & 66.9 & 75.0 & \underline{76.8} & \underline{72.0} & \underline{63.0} & \underline{48.0} & \underline{65.0} \\
+ \rowcolor{gray!30}
+ & \textbf{RLCSD (Ours)}
+   & \textbf{90.1}$_{\textcolor{green!50!black}{+1.5}}$
+   & \underline{74.4}$_{\textcolor{green!50!black}{+1.9}}$
+   & \textbf{69.4}$_{\textcolor{green!50!black}{+4.1}}$
+   & \textbf{78.0}$_{\textcolor{green!50!black}{+2.5}}$
+   & \textbf{78.6}$_{\textcolor{green!50!black}{+5.4}}$
+   & \textbf{73.0}$_{\textcolor{green!50!black}{+6.0}}$
+   & \textbf{66.0}$_{\textcolor{green!50!black}{+8.0}}$
+   & \textbf{50.0}$_{\textcolor{green!50!black}{+8.0}}$
+   & \textbf{66.9}$_{\textcolor{green!50!black}{+6.8}}$ \\
+\midrule
+\multirow{7}{*}{Qwen3-8B}
+ & Base  & 88.8 & 74.2 & 66.9 & 76.6 & 72.4 & 67.0 & 55.0 & 44.0 & 59.6 \\
+ & GRPO  & 90.1 & 76.1 & \textbf{69.7} & 78.6 & \underline{76.8} & 75.0 & 63.0 & 49.0 & 66.0 \\
+ & OPSD  & \underline{90.4} & \underline{76.9} & \underline{68.7} & \underline{78.7} & 75.2 & 74.0 & 61.0 & 49.0 & 64.8 \\
+ & SDPO  & 88.8 & 76.1 & 65.6 & 76.8 & 72.4 & 72.0 & 56.0 & 46.0 & 61.6 \\
+ & SRPO  & 88.3 & 75.3 & 65.6 & 76.4 & 74.8 & 72.0 & 60.0 & 49.0 & 64.0 \\
+ & RLSD  & 88.7 & 75.5 & 67.2 & 77.1 & 76.6 & \underline{77.0} & \underline{64.0} & \underline{52.0} & \underline{67.4} \\
+ \rowcolor{gray!30}
+ & \textbf{RLCSD (Ours)}
+   & \textbf{90.8}$_{\textcolor{green!50!black}{+2.0}}$
+   & \textbf{77.5}$_{\textcolor{green!50!black}{+3.3}}$
+   & \textbf{69.7}$_{\textcolor{green!50!black}{+2.8}}$
+   & \textbf{79.3}$_{\textcolor{green!50!black}{+2.7}}$
+   & \textbf{81.8}$_{\textcolor{green!50!black}{+9.4}}$
+   & \textbf{79.0}$_{\textcolor{green!50!black}{+12.0}}$
+   & \textbf{70.0}$_{\textcolor{green!50!black}{+15.0}}$
+   & \textbf{65.0}$_{\textcolor{green!50!black}{+21.0}}$
+   & \textbf{74.0}$_{\textcolor{green!50!black}{+14.4}}$ \\
+\midrule
+\multirow{7}{*}{Olmo-3-7B}
+ & Base  & 91.2 & 73.9 & 66.9 & 77.3 & 70.6 & 64.0 & 55.0 & 35.0 & 56.2 \\
+ & GRPO  & 92.4 & \underline{75.8} & \textbf{68.9} & \underline{79.0} & \underline{73.8} & \underline{69.0} & \underline{63.0} & 39.0 & 61.2 \\
+ & OPSD & 92.2 & 75.6 & 66.9 & 78.2 & 72.4 & \underline{69.0} & 62.0 & 38.0 & 60.4 \\
+ & SDPO  & 91.6 & 74.2 & 67.4 & 77.7 & 73.2 & 67.0 & 59.0 & \underline{46.0} & \underline{61.3} \\
+ & SRPO  & 92.1 & 75.0 & 65.3 & 77.5 & 73.2 & 68.0 & 61.0 & 40.0 & 60.6 \\
+ & RLSD  & \underline{92.6} & 74.7 & 66.9 & 78.1 & \underline{73.8} & 65.0 & 61.0 & 38.0 & 59.4 \\
+ \rowcolor{gray!30}
+ & \textbf{RLCSD (Ours)}
+  & \textbf{92.7}$_{\textcolor{green!50!black}{+1.5}}$
+  & \textbf{76.1}$_{\textcolor{green!50!black}{+2.2}}$
+  & \underline{68.6}$_{\textcolor{green!50!black}{+1.7}}$
+  & \textbf{79.1}$_{\textcolor{green!50!black}{+1.8}}$
+  & \textbf{75.4}$_{\textcolor{green!50!black}{+4.8}}$
+  & \textbf{76.0}$_{\textcolor{green!50!black}{+12.0}}$
+  & \textbf{65.0}$_{\textcolor{green!50!black}{+10.0}}$
+  & \textbf{48.0}$_{\textcolor{green!50!black}{+13.0}}$
+  & \textbf{66.1}$_{\textcolor{green!50!black}{+9.9}}$ \\
+\bottomrule
+\end{tabular}%
+}
+\end{table}

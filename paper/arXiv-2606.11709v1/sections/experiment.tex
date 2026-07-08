@@ -1,0 +1,297 @@
+\section{Experiments}
+\label{sec:experiment}
+We conduct comprehensive experiments to answer the following research questions:
+
+\begin{itemize}[leftmargin=1.5em]
+    \item \textbf{RQ1:} How does RLCSD compare with GRPO and other OPSD baselines in terms of task performance and training stability? (\S\ref{sec:exp-main})
+    \item \textbf{RQ2:} Can the proposed contrastive-hint signal improve not only RLCSD itself but also other OPSD baselines as a general-purpose component? (\S\ref{sec:exp-generality})
+    \item \textbf{RQ3:} How important are the individual design choices in RLCSD, including reference-hint selection, integration with $A_{\text{ORM}}$, and the two-path loss aggregation? (\S\ref{sec:exp-ablation})
+    \item \textbf{RQ4:} What broader insights does RLCSD offer for on-policy distillation (OPD)? (\S\ref{sec:exp-insights})
+\end{itemize}
+
+
+% \textbf{RQ1:} How does RLCSD compare to GRPO and other OPSD baselines in terms of task performance? (\S\ref{sec:exp-main})
+
+% \textbf{RQ2:} Can the proposed contrastive-hint signal not only strengthen RLCSD itself, but also serve as a general-purpose component that improves other OPSD baselines? (\S\ref{sec:exp-generality})
+
+% \textbf{RQ3:} How necessary are the individual design choices within RLCSD, including the rollout selection under the privileged context, the integration with $A_{\text{ORM}}$, and the two-path loss aggregation? (\S\ref{sec:exp-ablation})
+
+% \textbf{RQ4:} How robust is RLCSD to variation in teacher prompt style, relative to other OPSD baselines? (\S\ref{sec:exp-robustness})
+
+% \textbf{RQ5:} What broader insights does RLCSD offer for the on-policy distillation (OPD) field? (\S\ref{sec:exp-insights})
+
+\subsection{Experimental Setup}
+\label{sec:exp-setup}
+
+\paragraph{Models and Datasets.} We experiment with four reasoning models, \textbf{all with thinking mode enabled during both training and validation}: Qwen3-1.7B, Qwen3-4B, Qwen3-8B~\citep{yang2025qwen3}, and Olmo-3-7B~\citep{olmo2025olmo3}. We train on two categories of tasks. (1) \textbf{Math reasoning}, for which the training data is drawn from DeepMath-103K~\citep{he2025deepmath}: we use difficulty levels 5--7 for the 1.7B model, levels 6--8 for the 4B model, and levels 7--10 for the 8B model. The test sets are AMC23~\citep{amc23}, AIME24~\citep{aime24}, and AIME25~\citep{aime25}. (2) \textbf{Logical reasoning}, for which we train on Knight-and-Knaves~\citep{xie2025logic} with 4--8 roles. The test set is also Knight-and-Knaves, comprising an in-domain test (4--8 roles, 500 questions) and an out-of-domain test (9, 10, and 11 roles, 100 questions each).
+
+\paragraph{Baselines.} We compare RLCSD against (1) \textbf{GRPO}~\citep{shao2024deepseekmath}, group relative policy optimization with binary outcome rewards verified against ground-truth answers; and the following on-policy self-distillation baselines: (2) \textbf{OPSD}~\citep{zhao2026self}, dense-logit distillation using forward KL with a per-token pointwise KL-clipping mechanism; (3) \textbf{SDPO}~\citep{hubotter2026reinforcement}, dense-logit distillation using Jensen--Shannon divergence; (4) \textbf{SRPO}~\citep{li2026unifying}, which routes successful samples to GRPO and failed samples to SDPO; and (5) \textbf{RLSD}~\citep{yang2026self}, which uses the teacher--student probability gap on sampled tokens to modulate $A_\text{ORM}$, where $A_\text{ORM}$ determines the update direction and the probability gap determines its magnitude.
+
+
+\paragraph{Implementation Details.} All experiments are conducted on 8 H20 GPUs with full-parameter training. We use a learning rate of $1\times 10^{-6}$ for math reasoning and $5\times 10^{-6}$ for logical reasoning, with the teacher instantiated as a snapshot of the student model that is refreshed every 10 student training steps. Other hyperparameters are set to $K=4, \tau=0.02$, $\lambda=0.5$, $\delta=0.02$, and $\eta=1.0$. For the construction of the privileged context, all on-policy self-distillation baselines use the ground-truth answers provided by the dataset, whereas RLCSD uses correct and incorrect student rollouts from the same group\footnote{Ablations in Section~\ref{sec:exp-ablation} show that the choice of hint source (dataset CoT versus the model's own correct rollout) has little effect on its own.}. In all methods, the privileged context consists of the CoT solution together with the answer. Training and evaluation settings are kept identical across all methods, with a maximum generation length of $16384$ during training and $38912$ during validation. More experiment details are provided in Appendix~\ref{app:implement-detail}.
+
+\subsection{Main Results}
+\label{sec:exp-main}
+% RQ1
+\input{tabs/main-tab}
+
+\begin{figure*}[t]
+    \centering
+    % ---------- Row 1: DeepMath ----------
+    \begin{subfigure}{0.24\textwidth}
+        \includegraphics[width=\linewidth]{figs/curve_deepmath_entropy.pdf}
+        \caption{Math: entropy}
+        \label{fig:math_entropy}
+    \end{subfigure}
+    \hfill
+    \begin{subfigure}{0.24\textwidth}
+        \includegraphics[width=\linewidth]{figs/curve_deepmath_length.pdf}
+        \caption{Math: length}
+        \label{fig:math_length}
+    \end{subfigure}
+    \hfill
+    \begin{subfigure}{0.24\textwidth}
+        \includegraphics[width=\linewidth]{figs/curve_deepmath_reward.pdf}
+        \caption{Math: reward}
+        \label{fig:math_reward}
+    \end{subfigure}
+    \hfill
+    \begin{subfigure}{0.24\textwidth}
+        \includegraphics[width=\linewidth]{figs/curve_deepmath_val.pdf}
+        \caption{Math: accuracy}
+        \label{fig:math_accuracy}
+    \end{subfigure}
+
+    \vskip 0.5em
+
+    % ---------- Row 2: Logic-KK ----------
+    \begin{subfigure}{0.24\textwidth}
+        \includegraphics[width=\linewidth]{figs/curve_logic-kk_entropy.pdf}
+        \caption{K\&K: entropy}
+        \label{fig:KK_entropy}
+    \end{subfigure}
+    \hfill
+    \begin{subfigure}{0.24\textwidth}
+        \includegraphics[width=\linewidth]{figs/curve_logic-kk_length.pdf}
+        \caption{K\&K: length}
+        \label{fig:KK_length}
+    \end{subfigure}
+    \hfill
+    \begin{subfigure}{0.24\textwidth}
+        \includegraphics[width=\linewidth]{figs/curve_logic-kk_reward.pdf}
+        \caption{K\&K: reward}
+        \label{fig:KK_reward}
+    \end{subfigure}
+    \hfill
+    \begin{subfigure}{0.24\textwidth}
+        \includegraphics[width=\linewidth]{figs/curve_logic-kk_val.pdf}
+        \caption{K\&K: accuracy}
+        \label{fig:KK_accuracy}
+    \end{subfigure}
+
+    \caption{Training dynamics of Qwen3-4B on math reasoning (top) and Knight-and-Knaves (bottom), comparing entropy, response length, training reward, and validation performance. Existing OPSD methods exhibit two characteristic failure modes: entropy explosion followed by training collapse (OPSD, SDPO, SRPO), and response-length shrinkage (RLSD). In contrast, RLCSD remains stable throughout training, preserving both entropy and response length while achieving stronger final validation performance.}
+    \label{fig:training-curves}
+\end{figure*}
+
+\paragraph{Performance Comparison of RLCSD against Other Baselines.}
+As shown in Table~\ref{tab:main}, RLCSD consistently outperforms GRPO and prior OPSD methods across model scales and task settings, attaining the best result on almost every benchmark. The gains over the Base model are consistent across model families: on average, RLCSD improves by $+4.3$ on math and $+10.9$ on logical reasoning for Qwen3-1.7B, $+2.5$ and $+6.8$ for Qwen3-4B, $+2.7$ and $+14.4$ for Qwen3-8B, and $+1.8$ and $+9.9$ for Olmo-3-7B. The advantage is especially pronounced on the out-of-distribution Knight-and-Knaves splits, reaching $+21.0$ on the 11-role setting for Qwen3-8B and $+13.0$ for Olmo-3-7B, suggesting that the cleaned token-level signal improves generalization rather than merely fitting the training difficulty.
+
+\paragraph{Failure Mode Analysis of Other On-policy Self-distillation Methods.}
+Figure~\ref{fig:training-curves} reveals two distinct failure modes in existing on-policy self-distillation methods:
+\begin{itemize}
+    \item \textbf{Failure Mode 1: Entropy explosion and training instability.} As shown in Figures~\ref{fig:math_entropy} and~\ref{fig:KK_entropy}, methods such as OPSD, SDPO, and SRPO suffer from rapid entropy growth during training. This unbounded increase destabilizes optimization and eventually causes collapse, manifesting as abrupt response-length explosion (SDPO and SRPO in Figure~\ref{fig:math_length}; SDPO, SRPO, and OPSD in Figure~\ref{fig:KK_length}) together with sharp drops in training reward and validation performance (SDPO and SRPO in Figures~\ref{fig:math_reward} and~\ref{fig:math_accuracy}; SDPO, SRPO, and OPSD in Figures~\ref{fig:KK_reward} and~\ref{fig:KK_accuracy}).
+    
+    \item \textbf{Failure Mode 2: Premature response-length shrinkage.} In contrast, RLSD exhibits a substantial decrease in response length as training proceeds, especially on math reasoning (Figure~\ref{fig:math_length}). Although optimization remains stable, the shortened responses limit later-stage performance and make the method less suitable for long-horizon reasoning tasks that require extended chains of thought, as reflected in the validation curve in Figure~\ref{fig:math_accuracy}.
+\end{itemize}
+
+\paragraph{Stable Dynamics of RLCSD.}
+In contrast, RLCSD maintains stable training dynamics throughout optimization, keeping both policy entropy and response length stable (Figures~\ref{fig:math_entropy},~\ref{fig:math_length},~\ref{fig:KK_entropy}, and~\ref{fig:KK_length}), on par with GRPO. The key difference is that RLCSD augments GRPO's verifier-derived outcome signal with a dense token-level contrastive modulation, yielding finer-grained credit assignment without sacrificing optimization stability. As a result, RLCSD retains the same stable optimization behavior as GRPO while converging to consistently better validation performance, as shown in Figures~\ref{fig:math_accuracy} and~\ref{fig:KK_accuracy}.
+
+\input{tabs/contrastive}
+
+
+\begin{figure}[t]
+  \centering
+  % ===== 左侧大图：OPSD =====
+  \begin{minipage}[t]{0.49\textwidth}
+    \centering
+    % 本浮动体里第一个 subfigure 会把 figure 计数器 7->8，借此作为本图号
+    \begin{subfigure}[t]{0.49\linewidth}
+      \includegraphics[width=\linewidth]{figs/ectr_logic_opsd_entropy.pdf}
+      \caption{Entropy}
+      \label{fig:opsd-entropy}
+    \end{subfigure}
+    \hfill
+    \begin{subfigure}[t]{0.49\linewidth}
+      \includegraphics[width=\linewidth]{figs/ectr_logic_opsd_reward.pdf}
+      \caption{Training reward}
+      \label{fig:opsd-reward}
+    \end{subfigure}
+    \addtocounter{figure}{-1}% 抵消下面 \captionof 的多余 +1，复用图号 8
+    \captionof{figure}{Effect of the contrast mechanism on OPSD for the K\&K task (Qwen3-4B).  Without contrast, the actor entropy explodes and training
+      destabilizes; adding contrast keeps the entropy bounded~(a) and yields a
+      stable training reward~(b).}
+    \label{fig:contrast_opsd}
+  \end{minipage}
+  \hfill
+  % ===== 右侧大图：response length =====
+  \begin{minipage}[t]{0.49\textwidth}
+    \centering
+    \stepcounter{figure}% 此时子图不再自动 +1，需手动把图号推进到 9
+    \setcounter{subfigure}{0}% 右图子标号重新从 (a) 开始
+    \begin{subfigure}[t]{0.49\linewidth}
+      \includegraphics[width=\linewidth]{figs/ectr_math_rlsd_length.pdf}
+      \caption{RLSD}
+      \label{fig:rlsd-len}
+    \end{subfigure}
+    \hfill
+    \begin{subfigure}[t]{0.49\linewidth}
+      \includegraphics[width=\linewidth]{figs/ectr_math_rlcsd_length.pdf}
+      \caption{RLCSD}
+      \label{fig:rlcsd-len}
+    \end{subfigure}
+    \addtocounter{figure}{-1}% 复用图号 9
+    \captionof{figure}{Effect of the contrast mechanism on response length for
+      math tasks (Qwen3-4B). ontrast mitigates premature response-length shrinkage for both RLSD~(a) and
+      one-sided RLCSD ablation~(b), preserving longer reasoning traces that benefit late-stage
+      training.}
+    \label{fig:contrast_length}
+  \end{minipage}
+\end{figure}
+
+\subsection{Contrastive Hints as a General-Purpose Component}
+\label{sec:exp-generality}
+
+A central claim of this work is that the contrastive construction is not specific to RLCSD, but rather a general principle for purifying privileged token-level signals. To test this, we apply it to two representative on-policy self-distillation methods from different families: OPSD~\citep{zhao2026self}, a dense full-distribution distillation method, and RLSD~\citep{yang2026self}, an advantage-modulation method. For each method, we vary only the source of the privileged signal while keeping all other components fixed, and compare three settings: \textbf{(1) dataset CoT}, where the privileged context is the ground-truth solution provided by the dataset, as in the original methods and our main experiments; \textbf{(2) own rollout}, where the privileged context is replaced by a correct rollout sampled by the model itself from the same group, isolating the effect of switching the hint source from dataset-provided to self-generated; and \textbf{(3) own rollout + contrast}, where the contrastive construction is applied on top of self-generated hints by contrasting a correct sibling rollout against an incorrect one.
+
+\paragraph{How the contrast enters each method.}
+The two method families incorporate the contrast differently. For advantage-modulation methods (RLSD and RLCSD), the contrast acts at the scalar level: the per-token signal
+\[
+e_{\mathrm{ctr},t} = \log \pi_T(y_t\mid x, y_c^*, y_{<t}) - \log \frac{1}{K}\sum_k \pi_T(y_t\mid x, y_{w,k}^*, y_{<t})
+\]
+replaces the one-sided $e_{c,t}$ as the modulation of $A_{\mathrm{ORM}}$. OPSD, by contrast, incorporates the signal at the \emph{distribution} level. Following a classifier-free-guidance formulation~\citep{ho2022classifier}, we replace the OPSD target $\pi_T(\cdot\mid x, y_c^*, y_{<t})$ with a contrastively amplified target:
+\begin{equation}
+q_{\text{target}} = \mathrm{softmax}\big((1+\alpha)\,\ell_c - \alpha\,\ell_w\big),
+\end{equation}
+where $\ell_c$ and $\ell_w$ are the teacher logits under the correct and incorrect hints, respectively, and $\alpha\ge 0$ controls the guidance strength ($\alpha=0$ recovers vanilla OPSD). The per-token loss is further gated by a soft mask
+\begin{equation}
+w_t \;=\; \frac{D_t}{D_t + \tau}, \qquad D_t \;=\; \mathrm{KL}\!\left(\pi_T(\cdot\mid x, y_w^*, y_{<t})\,\big\|\,\pi_T(\cdot\mid x, y_c^*, y_{<t})\right),
+\end{equation}
+with $\tau\!\ge\!0$ ($\tau\!=\!0$ disables the mask), and the final objective is $\sum_t w_t\,\mathrm{KL}(q_{\text{target},t}\,\|\,\pi_{\theta}(\cdot\mid x, y_{<t}))$.
+
+\paragraph{Results.}
+\textbf{(1) Switching the one-sided hint source barely matters.} Replacing the dataset CoT with the model's own correct rollout leaves performance essentially unchanged across all three methods.
+
+\textbf{(2) Using the contrastive signal yields consistent improvements.} Building a correct/incorrect contrast on top of self-generated hints improves every method on nearly every metric relative to the better one-sided source. OPSD gains $+2.3$ on the K\&K average and RLSD gains $+2.2$ on the math average, with the largest single improvements reaching $+3.6$ on AIME24 and $+6.0$ on the 11-role split for RLSD. For RLCSD, replacing the contrastive signal with a one-sided hint reduces the math average by $3.0$ and the K\&K average by $5.4$. This ablation establishes the contrastive signal as a method-agnostic component that improves performance.
+
+\textbf{(3) The contrastive signal directly mitigates the two failure modes identified in Section~\ref{sec:exp-main}.} On the K\&K task, adding contrast to OPSD keeps the actor entropy bounded instead of letting it explode in the late stage, restoring a stable training reward (Figure~\ref{fig:contrast_opsd}) and thereby mitigating the \emph{entropy-explosion} mode. On math, the contrast preserves longer reasoning traces rather than letting them collapse: this holds both for RLSD (Figure~\ref{fig:rlsd-len}) and for RLCSD, whose one-sided ablation reproduces the same \emph{premature length-shrinkage} mode that contrast removes (Figure~\ref{fig:rlcsd-len}). Together, these results show that the contrastive construction is a general, method-agnostic way to improve the quality of privileged token-level signals.
+
+\subsection{Ablation of Key Design Choices}
+\label{sec:exp-ablation}
+
+\input{tabs/ablation}
+
+We ablate the key design choices of RLCSD introduced in Section~\ref{sec:method}, focusing on two aspects: how reference hints are selected for the privileged context, and how the final loss incorporates the contrastive token-level signal. All experiments in this section are conducted on Qwen3-4B, and the results are reported in Table~\ref{tab:ablation}.
+
+\paragraph{Ablation on reference-hint selection.}
+We first examine the two refinements introduced in Section~\ref{sec:method-ectr} for constructing the contrastive signal. The variant \textbf{$-$ $K$-marginal negative hint} replaces the marginalized negative branch with a single negative hint, making the contrast sensitive to error-type mismatch between the target rollout and the sampled negative hint. The variant \textbf{$+$ self-rollout in hint pool} allows the target rollout itself to be used as a hint, inducing self-referential over-confidence in the teacher and weakening the token-level distinctiveness that $e_{\mathrm{ctr},t}$ is intended to capture. The mechanisms behind both effects are analyzed in Section~\ref{sec:method-ectr} and Appendix~\ref{app:hint-selection}.
+
+Table~\ref{tab:ablation} confirms that both refinements are important in practice. Removing $K$-marginalization reduces the math and K\&K averages by 1.2 and 2.5 points, respectively, while allowing the self-rollout into the hint pool reduces them by 1.2 and 3.2 points. These drops are consistent with the analysis in Section~\ref{sec:method-ectr}: the former introduces noisy negative contrasts, and the latter pushes the teacher toward trivially over-confident token distributions. Together, these results confirm that reliable hint selection is necessary for keeping the contrastive signal aligned with task correctness.
+
+\paragraph{Ablation on the final loss formulation.}
+We next ablate the two design choices that determine how the contrastive signal is integrated into optimization. By design, $e_{\mathrm{ctr},t}$ is used only as a \emph{modulation} of $A_{\mathrm{ORM}}$ under the sign-preserving clamp in Eq.~\ref{eq:samesign}, rather than as a replacement for it. This design reflects the complementary roles of the two signals: $A_{\mathrm{ORM}}$ provides a noise-free, verifier-grounded update direction from the outcome reward, while $e_{\mathrm{ctr},t}$ refines its magnitude at the token level. The variant \textbf{$-$ $A_{\mathrm{ORM}}$ anchoring} removes this verifier anchor and instead uses $e_{\mathrm{ctr},t}$ directly as the token-level advantage. As shown in Table~\ref{tab:ablation}, this causes the largest degradation among all ablations, reducing the math and K\&K averages by 2.3 and 4.5 points, respectively. The reason is that, although $e_{\mathrm{ctr},t}$ is substantially cleaner than the one-sided signal, it still retains a residual wrong-sign rate. Anchoring on $A_{\mathrm{ORM}}$ helps prevent such reversals from changing the update direction, allowing the contrastive signal to sharpen credit assignment without overriding the outcome reward.
+
+We further compare against ``\textbf{$-$ two-path loss aggregation}'', which replaces the two-path objective in Eq.~\ref{eq:rlcsd-rollout-obj} with a single global average over all tokens. Under this formulation, the modulated path contributes only in proportion to the masked-token fraction $|\mathcal{M}|/N$. Since only about 20\%--30\% of tokens satisfy the mask in practice, the contrastive signal is heavily diluted and the objective moves closer to plain GRPO. Consistent with this intuition, Table~\ref{tab:ablation} shows that removing the two-path aggregation reduces the math and K\&K averages by 1.6 and 3.5 points, respectively. This confirms that independent normalization is necessary to preserve the influence of the modulated tokens and fully realize the benefit of token-level contrastive supervision.
+
+
+\subsection{Broader Insights for On-Policy Distillation}
+\label{sec:exp-insights}
+
+\paragraph{The same decomposition governs cross-model OPD.}
+The privilege-induced style drift we identify in \emph{self}-distillation may not be specific to using the student as its own teacher. A similar decomposition into task-bearing and surface-style components may also help explain \emph{cross-model} on-policy distillation (OPD). Standard OPD uses the per-token reverse KL between teacher $T$ and student $S$ on student rollouts as the learning signal~\citep{thinkingmachines2025opd,agarwal2024policy}. Part of this $T$--$S$ gap reflects genuine differences in reasoning ability, while another part reflects stylistic differences in discourse, formatting, and thinking pattern. When the latter dominates, the gradient transfers register rather than capability, and OPD degrades into stylistic mimicry. Consistent with this view, \citet{li2026rethinking} show that a stronger teacher can fail where a weaker but stylistically aligned one succeeds. To make this intuition concrete, we analyze which tokens dominate the learning signal across teacher--student pairs.
+
+\begin{wraptable}{r}{0.46\textwidth}
+\centering
+\vspace{-12pt}
+\small
+\setlength{\tabcolsep}{5pt}
+\caption{Top-15 response tokens by per-token $\mathrm{KL}_t$ for each teacher, on Qwen3-1.7B-Base rollouts over DeepMath.}
+\label{tab:opd-top15}
+\begin{tabular}{c l r l r}
+\toprule
+& \multicolumn{2}{c}{Qwen3-4B-Instruct} & \multicolumn{2}{c}{Qwen3-4B-Base-GRPO} \\
+\cmidrule(lr){2-3}\cmidrule(lr){4-5}
+\# & token & KL & token & KL \\
+\midrule
+1  & \texttt{<|endoftext|>}        & 29.2 & \texttt{3}        & 11.6 \\
+2  & \texttt{ The}                 & 25.3 & \texttt{ subsets} & 10.4 \\
+3  & \texttt{ \$\textbackslash}    & 23.5 & \texttt{ \textbackslash\textbackslash} & 9.6 \\
+4  & \texttt{\textbackslash n\textbackslash n} & 23.0 & \texttt{,} & 9.4 \\
+5  & \texttt{ five}                & 21.9 & \texttt{\}\}}     & 8.7 \\
+6  & \texttt{ If}                  & 21.2 & \texttt{!)}       & 8.7 \\
+7  & \texttt{ This}                & 21.0 & \texttt{M}        & 8.0 \\
+8  & \texttt{Done}                 & 18.6 & \texttt{ex}       & 8.0 \\
+9  & \texttt{ Thus}                & 17.4 & \texttt{(\textbackslash\textbackslash)} & 7.5 \\
+10 & \texttt{qx}                   & 15.6 & \texttt{ x}       & 7.4 \\
+11 & \texttt{ \char127}            & 15.6 & \texttt{=(}       & 7.4 \\
+12 & \texttt{ \textbackslash(}     & 15.1 & \texttt{1}        & 7.3 \\
+13 & \texttt{Name}                 & 14.7 & \texttt{\}}       & 7.3 \\
+14 & \texttt{ Therefore}           & 14.2 & \texttt{c}        & 7.0 \\
+15 & \texttt{Reach}                & 14.1 & \texttt{\{}       & 6.9 \\
+\bottomrule
+\end{tabular}
+\vspace{-10pt}
+\end{wraptable}
+
+\paragraph{Setup.}
+We adopt the same teacher--student configuration as \citet{li2026rethinking}. The student is Qwen3-1.7B-Base. We compare two teachers with similar benchmark accuracy but very different stylistic distance from the student: Qwen3-4B-Instruct, a heavily post-trained instruct model in non-thinking mode, and Qwen3-4B-Base-GRPO\footnote{\url{https://huggingface.co/lllyx/Qwen3-4B-Base-GRPO}}, a lightly post-trained math model obtained by zero-RL GRPO on Qwen3-4B-Base. The former is stylistically far from a base student, while the latter remains much closer in style. We sample 200 prompts from DeepMath~\citep{he2025deepmath}, draw two student rollouts for each prompt, and compute the per-token reverse KL,
+\[
+\mathrm{KL}_t = \mathrm{KL}\!\left( \pi_S(\cdot \mid x, y_{<t}) \,\|\, \pi_T(\cdot \mid x, y_{<t}) \right),
+\]
+between the student and each teacher.
+
+\paragraph{Results.}
+Table~\ref{tab:opd-top15} reveals a clear separation in which tokens dominate the learning signal. For the instruct teacher, the highest-$\mathrm{KL}_t$ positions are dominated by discourse and structural tokens, including connectives (``The'', ``If'', ``Thus''), paragraph breaks, and LaTeX delimiters. Its gradient is therefore concentrated on stylistic choices---roughly, ``how should I phrase the next step?''---rather than on mathematical content. In contrast, the GRPO teacher's highest-$\mathrm{KL}_t$ positions are dominated by digits, operators, and task-bearing content words such as ``subsets'', ``ex'', and ``=''. This is the kind of signal that directly teaches mathematics rather than register. Training results further support this interpretation (Table~\ref{tab:opd-train}): although Qwen3-4B-Instruct has the stronger standalone math performance, distilling it into Qwen3-1.7B-Base yields a worse student than distilling the stylistically closer GRPO teacher.
+
+
+\paragraph{Takeaways.}
+This analysis yields two implications. First, the style drift characterized for OPSD may not be unique to self-distillation: a similar task-bearing versus surface-style decomposition appears relevant to cross-model OPD, where a teacher whose KL mass falls on discourse tokens may transfer register rather than capability. Second, because OPD conditions on no privileged hint, RLCSD's contrastive cancellation does not directly apply. Instead, the per-token KL ranking offers a cheap, training-free diagnostic for teacher selection.
+
+\begin{table}[t]
+\centering
+\caption{Cross-model OPD with teachers of different stylistic distance from the student. The student is Qwen3-1.7B-Base, and both runs use the same OPD training setup (DeepMath~\citep{he2025deepmath} as training set, 300 steps). Although Qwen3-4B-Instruct has stronger standalone math performance, distilling from the stylistically closer Qwen3-4B-Base-GRPO yields a better student on all three math benchmarks.}
+\label{tab:opd-train}
+\small
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{lcccccccc}
+\toprule
+& \multicolumn{4}{c}{Teacher standalone (mean@12)} & \multicolumn{4}{c}{Distilled student (mean@12)} \\
+\cmidrule(lr){2-5}\cmidrule(lr){6-9}
+Teacher & AMC23 & AIME24 & AIME25 & Avg. & AMC23 & AIME24 & AIME25 & Avg. \\
+\midrule
+Qwen3-4B-Instruct   & \textbf{60.8} & \textbf{24.6} & \textbf{19.2} & \textbf{34.9} & 32.9 & 9.0 & 5.2 & 15.7 \\
+Qwen3-4B-Base-GRPO &  56.1 & 22.3 & 19.0 & 32.5 & \textbf{39.7} & \textbf{13.3} & \textbf{9.2} & \textbf{20.7} \\
+\midrule
+Base student (Qwen3-1.7B-Base) & \multicolumn{4}{c}{--} & 12.0 & 1.5 & 1.7 & 5.1 \\
+\bottomrule
+\end{tabular}
+}
+\end{table}
+
+
+
+
+% Appendix
+
+
+
+
+
+
+
+
+
+
+
+
+

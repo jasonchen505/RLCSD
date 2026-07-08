@@ -1,0 +1,37 @@
+\begin{table}[t]
+\centering
+\caption{Contrastive hints as a plug-in component. For each on-policy self-distillation method, we isolate the effect of the contrastive construction by varying the hint source: the dataset-provided CoT (as in the main experiments), the model's own correct rollout, and the model's own correct/incorrect rollouts in contrast. Math reasoning (AMC23, AIME24, AIME25) is mean@12; Knight-and-Knaves (pass@1) uses roles 4--8 as in-domain (ID) and roles 9/10/11 as out-of-domain (OOD). All results use Qwen3-4B; \textbf{bold} marks the best within each method block. $\Delta$ is the gain of the contrastive variant over the better of the two non-contrastive hint sources.}
+\label{tab:contrast-generality}
+\setlength{\tabcolsep}{4pt}
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{ll cccc ccccc}
+\toprule
+& & \multicolumn{4}{c}{\textbf{Math Reasoning} (mean@12)} & \multicolumn{5}{c}{\textbf{Logical Reasoning: Knight-and-Knaves} (pass@1)} \\
+\cmidrule(lr){3-6}\cmidrule(lr){7-11}
+\textbf{Method} & \textbf{Hint source} & AMC23 & AIME24 & AIME25 & Avg. & 4--8 Roles & 9 Roles & 10 Roles & 11 Roles & Avg. \\
+\midrule
+\multirow{4}{*}{OPSD}
+  & dataset CoT          & 89.4 & 74.2 & \textbf{67.5} & 77.0 & 73.4 & 71.0 & \textbf{62.0} & 42.0 & 62.1 \\
+  & own rollout          & 89.1 & 74.2 & 66.1 & 76.5 & 72.4 & 71.0 & 61.0 & 43.0 & 61.9 \\
+ & own rollout + contrast & \textbf{90.0} & \textbf{74.5} & 67.0 & \textbf{77.2} & \textbf{75.4} & \textbf{73.0} & 60.0 & \textbf{49.0} & \textbf{64.4} \\
+\cmidrule(lr){2-11}
+  & $\Delta$ & \up{+0.6} & \up{+0.3} & \dn{-0.5} & \up{+0.2} & \up{+2.0} & \up{+2.0} & \dn{-2.0} & \up{+6.0} & \up{+2.3} \\
+\midrule
+\multirow{4}{*}{RLSD}
+  & dataset CoT          & 86.9 & 71.2 & 66.9 & 75.0 & \textbf{76.8} & 72.0 & 63.0 & \textbf{48.0} & 65.0 \\
+  & own rollout          & 86.9 & 71.4 & 66.7 & 75.0 & 75.0 & 71.0 & 62.0 & \textbf{48.0} & 64.0 \\
+  & own rollout + contrast & \textbf{89.4} & \textbf{75.0} & \textbf{67.2} & \textbf{77.2} & \textbf{76.8} & \textbf{73.0} & \textbf{64.0} & \textbf{48.0} & \textbf{65.5} \\
+\cmidrule(lr){2-11}
+  & $\Delta$ & \up{+2.5} & \up{+3.6} & \up{+0.3} & \up{+2.2} & \noup{0.0} & \up{+1.0} & \up{+1.0} & \noup{0.0} & \up{+0.5} \\
+\midrule
+\multirow{4}{*}{RLCSD}
+  & dataset CoT          & 88.9 & 73.1 & 62.5 & 74.8 & 73.8 & 71.0 & 58.0 & 43.0 & 61.5 \\
+  & own rollout          & 89.0 & 73.6 & 62.5 & 75.0 & 73.0 & 70.0 & 60.0 & 43.0 & 61.5 \\
+  & own rollout + contrast & \textbf{90.1} & \textbf{74.4} & \textbf{69.4} & \textbf{78.0} & \textbf{78.6} & \textbf{73.0} & \textbf{66.0} & \textbf{50.0} & \textbf{66.9} \\
+\cmidrule(lr){2-11}
+  & $\Delta$ & \up{+1.1} & \up{+0.8} & \up{+6.9} & \up{+3.0} & \up{+4.8} & \up{+2.0} & \up{+6.0} & \up{+7.0} & \up{+5.4} \\
+\bottomrule
+\end{tabular}%
+}
+\end{table}
+

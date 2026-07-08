@@ -1,0 +1,295 @@
+\newpage
+
+\section{Additional Analysis of Reference-Hint Selection}
+\label{app:hint-selection}
+
+This appendix expands on the two refinements introduced in
+Section~\ref{sec:method-ectr}: $K$-marginalization of negative hints
+(Appendix~\ref{app:negative-hint}) and excluding the target rollout from the
+hint pool (Appendix~\ref{app:self-hint}). Together they detail why the vanilla
+contrastive signal is unreliable and how each refinement restores a clean,
+verifier-aligned signal.
+
+\subsection{Negative-Hint Selection: Case Analysis and \texorpdfstring{$K$}{K}-Marginalization}
+\label{app:negative-hint}
+
+\paragraph{Why a single negative hint is unreliable.}
+Correct solutions tend to converge to a small set of canonical strategies,
+whereas incorrect solutions diverge across many distinct error modes. Whether
+the optimization direction induced by the vanilla contrastive signal aligns
+with the verifier therefore depends on whether the target rollout $y$ and the
+sampled negative hint $y_w^*$ share a comparable error type.
+Table~\ref{tab:naive-failure-cases} enumerates the three resulting cases:
+\begin{itemize}
+    \item \textbf{Correct $y$.} The teacher endorses each token in $y$ under $y_c^*$ (driving $e_{c,t}$ up) and conflicts under $y_w^*$ (driving $e_{w,t}$ down), giving a strongly positive $e_{\text{ctr},t}$ that matches the verifier.
+    \item \textbf{Incorrect $y$ with similar-error $y_w^*$.} Symmetrically, $e_{c,t}$ drops and $e_{w,t}$ rises, giving a strongly negative $e_{\text{ctr},t}$ that again matches the verifier.
+    \item \textbf{Incorrect $y$ with dissimilar-error $y_w^*$.} $e_{c,t}$ still drops, but because $y_w^*$ commits a different mistake from $y$, the teacher does not endorse $y$'s tokens under it either; $e_{w,t}$ loses its expected positive sign, and $e_{\text{ctr},t}$ can carry either sign.
+\end{itemize}
+The third case is the failure mode: a substantial fraction of incorrect
+rollouts end up with their tokens overall encouraged rather than penalized,
+injecting substantial noise into the optimization. Actively selecting an
+error-matched negative hint via online LLM-as-judge scoring is prohibitively
+expensive at RL-training scale, so we instead marginalize over $K$
+independently sampled negative hints, taking their probability-mean as the
+negative branch. This spreads the teacher's mass across the error modes of
+$\mathcal{G}^-$ rather than betting on a single one.
+
+\begin{table}[htbp]
+\caption{Behavior of the naive contrastive signal $e_{\text{ctr},t}^{(\text{Naive})}$ across three sampling cases. Arrows indicate the sign of each quantity: $\uparrow$ positive, $\downarrow$ negative. The first two cases yield a $e_{\text{ctr},t}$ that aligns with the verifier (\textcolor{cleanGreen}{\checkmark}), but the third case is the failure mode (\textcolor{naivered}{\ding{55}}): when $y_w^*$ does not share $y$'s error type, the negative branch $e_{w,t}$ no longer reliably endorses $y$'s tokens, and $e_{\text{ctr},t}$ loses its directional anchor.}
+\centering
+\small
+\begin{tabular}{l l c c c}
+\toprule
+$y$ & $y_w^*$ relative to $y$ & $e_{c,t}$ & $e_{w,t}$ & $e_{\text{ctr},t}$ \\
+\midrule
+correct   & ---               & $\uparrow$  & $\downarrow$ & $\uparrow$ \quad\textcolor{cleanGreen}{\checkmark} \\
+\midrule
+incorrect & similar error     & $\downarrow$ & $\uparrow$  & $\downarrow$ \quad\textcolor{cleanGreen}{\checkmark} \\
+incorrect & dissimilar error  & $\downarrow$ & $?$ & $?$ \quad\textcolor{naivered}{\ding{55}} \\
+\bottomrule
+\end{tabular}
+\label{tab:naive-failure-cases}
+\end{table}
+
+\begin{figure}[t]
+    \centering
+    \includegraphics[width=1.0\linewidth]{figs/failure_mode_1.pdf}
+    \caption{Rollout-level mean of $e_{\text{ctr},t}$, computed with one positive hint and one or more negative hints. The positive hint is a randomly sampled correct sibling in all three panels; the panels differ in the rollout type and the negative-hint strategy. \textbf{Left:} correct rollouts with a single randomly sampled negative hint, illustrating the expected positive signal of Case~1. \textbf{Middle:} incorrect rollouts with a single LLM-judged least-similar negative hint (the worst case, Case~3). \textbf{Right:} incorrect rollouts with $K$-marginalized negative hints.}
+\label{fig:naive-failure-1}
+\end{figure}
+
+\paragraph{Empirical validation.}
+Figure~\ref{fig:naive-failure-1} confirms the analysis through rollout-level
+means of $e_{\text{ctr},t}$. Correct rollouts produce a cleanly positive signal
+(left, frac~$>0$~=~0.989), validating Case~1. To isolate Case~3, the middle
+panel uses the least-similar negative hint per incorrect $y$ (selected offline
+by an LLM judge): the signal is centered at zero, with roughly half the
+rollouts bearing the wrong sign. $K$-marginalization (right) restores a cleanly
+negative-skewed signal, reducing the wrong-sign rate from $51\%$ to under $8\%$.
+
+\subsection{Self-Referential Collapse and Excluding the Target Rollout}
+\label{app:self-hint}
+
+\paragraph{Self-conditioning induces over-confidence.}
+Sampling a hint uniformly from $\mathcal{G}^+$ or $\mathcal{G}^-$ may select the
+target rollout $y$ itself. Conditioning the teacher on $y$ as its own hint
+shifts its distribution toward extreme over-confidence, making the training
+signal overly sharp and destroying the token-level uniqueness that
+$e_{\mathrm{ctr},t}$ is meant to capture. As shown in
+Figure~\ref{fig:naive-failure-2}, for correct rollouts a sibling hint leaves
+the overall distribution largely unchanged, whereas using the rollout itself as
+the hint raises the fraction of high-probability tokens
+($P_T > 1-10^{-5}$) by roughly $30\%$. For incorrect rollouts,
+$K$-marginalization mitigates this effect, but including the rollout itself
+among the $K$ candidates still increases the high-probability fraction slightly
+(by about $10\%$). To avoid this, we exclude the target rollout $y$ from the
+hint pool, drawing both positive and negative hints from its siblings
+$\mathcal{G}^{\pm}\setminus\{y\}$.
+
+\begin{figure}[t]
+    \centering
+    \includegraphics[width=1.0\linewidth]{figs/failure_mode_2.pdf}
+    \caption{Distribution of teacher token probabilities $P_T(y_t \mid x, \text{hint}, y_{<t})$ under different hint sources, for correct (top) and incorrect (bottom) rollouts. Using a sibling hint leaves the distribution close to the no-hint case, whereas including the rollout itself as the hint shifts mass toward over-confident, high-probability tokens, motivating its exclusion from the hint pool.}
+\label{fig:naive-failure-2}
+\end{figure}
+
+\section{Implementation Details}
+\label{app:implement-detail}
+
+This section presents the full implementation details that were not fully described in Section~\ref{sec:exp-setup} of the main text.
+
+\subsection{Shared training setup}
+\label{app:shared-hparams}
+
+  All methods are implemented on top of the veRL~\citep{sheng2024hybridflow} PPO
+  trainer with FSDP2 actor sharding and vLLM rollouts.
+  All runs use full-parameter training (no LoRA) on $8\times$H20 GPUs.
+  The settings in Table~\ref{tab:shared-hparams} are identical across
+  GRPO, OPSD, SDPO, SRPO, RLSD, and RLCSD within a given (task, backbone)
+  configuration. Only the per-step loss differs across methods.
+
+  \begin{table}[h]
+  \centering
+  \small
+  \caption{Hyperparameters shared by all six methods. }
+  \label{tab:shared-hparams}
+  \begin{tabular}{lll}
+  \toprule
+  Group & Hyperparameter & Value \\
+  \midrule
+  \multirow{6}{*}{Optimization}
+    & Optimizer            & AdamW \\
+    & Weight decay         & $0.01$ \\
+    & LR warmup (linear)   & $50$ steps \\
+    & GPUs                 & $8\times$H20 \\
+  \midrule
+  \multirow{5}{*}{Batching}
+    & Per-device batch     & $8$ \\
+    & Group size $G$       & $8$ \\
+    & PPO mini-batch       & $16$ \\
+    & Rollout IS mode      & token-level \\
+    & Rollout IS threshold & $2.0$ \\
+  \midrule
+  \multirow{4}{*}{Rollout sampling}
+    & Temperature          & $1.0$ \\
+    & Top-$p$ / Top-$k$    & $0.95\ /\ 20$ \\
+    & Max prompt length    & $2{,}048$ \\
+    & Max completion length & $16{,}384$ \\
+  \midrule
+  \multirow{5}{*}{Evaluation sampling}
+    & Temperature                  & $0.6$ \\
+    & Top-$p$ / Top-$k$            & $0.95\ /\ 20$ \\
+    & Max completion length        & $38{,}912$ \\
+    & Eval batch size              & $16$ \\
+    & Samples per query            & $12$ (math, mean@12) / $1$ (K\&K, pass@1) \\
+  \bottomrule
+  \end{tabular}
+  \end{table}
+
+\paragraph{Note on the Learning rate.} For the mathematics tasks, all six methods use a learning rate of \(1\times10^{-6}\). For the logical reasoning tasks, RLCSD performs better with a learning rate of \(5\times10^{-6}\). In contrast, the other methods experience more severe training collapse at \(5\times10^{-6}\), and therefore use \(1\times10^{-6}\).
+
+
+
+  \subsection{Method-specific hyperparameters}
+  \label{app:method-hparams}
+
+  Table~\ref{tab:method-hparams} lists the hyperparameters that vary
+  across methods. We follow the \emph{original papers} wherever values are specified there.
+
+\begin{table}[t]
+  \centering
+  \small
+  \caption{Method-specific hyperparameters.}
+  \label{tab:method-hparams}
+  \resizebox{\textwidth}{!}{%
+  \begin{tabular}{llll}
+  \toprule
+  Method & Hyperparameter & Value & Description \\
+  \midrule
+  \multirow{2}{*}{GRPO}
+    & KL-to-ref coef.        & $10^{-3}$ & coef. on $\mathrm{KL}(\pi_\theta\|\pi_{\text{ref}})$. \\
+    & PPO clip $\epsilon$    & $0.2$     & PPO-clip range. \\
+  \midrule
+  \multirow{7}{*}{OPSD}
+    & KL-to-ref coef.        & $0$       & disabled. \\
+    & JSD mixing $\beta$     & $0.0$     & $0$ = forward KL, $1$ = reverse KL. \\
+    & Vocab clip             & $0.05$    & per-(token, vocab) divergence cap. \\
+    & Full-logit distill     & yes       & dense top-$k$ + tail-bucket target. \\
+    & Top-$k$                & $100$     & vocab indices per token. \\
+    & Tail bucket            & yes       & residual mass outside top-$k$. \\
+    & Teacher mode           & fixed     & frozen pretrained checkpoint. \\
+  \midrule
+  \multirow{7}{*}{SDPO\,/\,SRPO}
+    & KL-to-ref coef.        & $0$       & disabled. \\
+    & Mixing coef.\ $\alpha$ & $0.5$     & student/teacher mix in JSD target. \\
+    & Full-logit distill     & yes       & dense top-$k$ + tail-bucket. \\
+    & Top-$k$                & $100$     & vocab indices per token. \\
+    & PPO clip ratio         & $2.0$     & IS-ratio clip on distill term. \\
+    & EMA decay              & $0.95$    & EMA self-teacher decay. \\
+    & Teacher mode           & EMA       & EMA of policy weights. \\
+  \midrule
+  \multirow{6}{*}{RLSD}
+    & KL-to-ref coef.        & $0$       & disabled. \\
+    & PPO clip $\epsilon$    & $0.2$     & outer PPO-clip on $\pi_\theta/\pi_{\text{old}}$. \\
+    & Evidence clamp $\epsilon_w$ & $0.2$ & clamp on $w_t=\exp(\mathrm{sign}(A)\,(\log\pi_T\!-\!\log\pi_S))$. \\
+    & Modulator $\lambda$    & $0.5$     & $\lambda{=}0$: GRPO; $\lambda{=}1$: full modulation. \\
+    & $\lambda$ schedule     & $0.5\!\to\!0$ in $50$ steps & linear decay. \\
+    & Teacher mode           & snapshot ($\tau_{\text{sync}}{=}10$) & hard copy every $10$ steps. \\
+  \midrule
+  \multirow{8}{*}{RLCSD (ours)}
+    & KL-to-ref coef.        & $0$      & disabled. \\
+    & PPO clip $\epsilon$    & $0.2$    & both paths of Eq.~\ref{eq:rlcsd-loss}. \\
+    & Slope $\tau$           & $0.02$   & $\tanh$ temperature, Eq.~\ref{eq:rt}. \\
+    & Scale $\lambda$        & $0.5$    & overall scale of $r_t$, Eq.~\ref{eq:rt}. \\
+    & Mask threshold $\delta$ & $0.02$  & $m_t{=}\mathbb{1}[|r_t|{>}\delta]$, Eq.~\ref{eq:mt}. \\
+    & Two-path weight $\eta$  & $1.0$   & modulated-path weight, Eq.~\ref{eq:rlcsd-loss}. \\
+    & Neg.\ hints $K$         & $4$     & negative siblings averaged, Eq.~\ref{eq:final-ectr}. \\
+    & Teacher mode            & snapshot ($\tau_{\text{sync}}{=}10$) & hard copy every $10$ steps. \\
+  \bottomrule
+  \end{tabular}}
+  \end{table}
+
+\section{Vocabulary Partitioning for Task / Style Statistics}
+  \label{app:vocab-split}
+
+  This section specifies the token partition of math reasoning tasks used
+  in Figures~\ref{fig:ec-task-vs-style} and~\ref{fig:ctr-clean}.
+
+  For each decoded token, we first strip the leading-space marker used by
+  the Qwen3 tokenizer and lowercase the result. The token is then sent
+  through the following rules in order, returning at the first match:
+
+  \begin{enumerate}
+  \itemsep0em
+  \item[(1)] empty or whitespace-only $\rightarrow$ \textbf{style};
+  \item[(2)] matches any of the math regexes
+             (a digit \texttt{\textbackslash d};
+              an arithmetic operator in
+              \texttt{+\,-\,=\,*\,/\,<\,>\,×\,÷\,$\leq$\,$\geq$\,$\neq$};
+              a LaTeX command \texttt{\textbackslash[A-Za-z]+};
+              a double backslash;
+              or one of \texttt{\$\,\textasciicircum\,\_})
+             $\rightarrow$ \textbf{task};
+  \item[(3)] the normalized form is in the math wordlist
+             \texttt{\{mod, prime, factor, gcd, lcm, log, ln, sin, cos,
+             tan, exp, integral, sqrt, boxed, frac, sum, prod, pi, alpha,
+             beta, gamma, theta, delta, lambda, mu, sigma, infty, leq,
+             geq, neq, cdot, times, div\}}
+             $\rightarrow$ \textbf{task};
+  \item[(4)] pure punctuation or a literal newline token
+             ({\tt \textbackslash n}, {\tt \textbackslash\textbackslash n})
+             $\rightarrow$ \textbf{style};
+  \item[(5)] the normalized form is in the discourse wordlist
+             (connectives \texttt{therefore, so, thus, hence, then, because,
+             since}; hedges \texttt{wait, maybe, perhaps, seems, okay, ok,
+             well, now, first, next, finally, actually, alternatively,
+             however}; scaffolding \texttt{step, answer, let, lets};
+             closed-class function words \texttt{is, are, us, we, the, a,
+             an, of, to, for, in, on, by, at, as, and, or, but, if, yes,
+             no, this, that, these, those, it, its, be, been, being, have,
+             has, had, do, does, did, will, would, should,
+             could, can, may})
+             $\rightarrow$ \textbf{style};
+  \item[(6)] otherwise $\rightarrow$ \textbf{neutral}.
+  \end{enumerate}
+
+
+\section{Computational Cost Analysis}
+
+RLCSD introduces additional teacher-side computation compared with one-sided self-distillation methods, since it evaluates the teacher on both a correct hint and multiple wrong hints to form the contrastive signal. This extra cost is reflected in the \texttt{teacher\_log\_prob} time in Table~\ref{tab:wall_clock}: RLCSD spends \(13.46\)s per step on teacher scoring, compared with about \(9\)s for one-sided methods such as RLSD and OPSD.
+
+However, this overhead is small compared with the dominant cost of autoregressive rollout generation. RLCSD spends \(473.89\)s per step on \texttt{gen}, so the extra teacher scoring is only a minor fraction of the generation cost. In other words, although RLCSD requires more teacher forwards, these forward-only evaluations add relatively little wall-clock overhead compared with sampling long reasoning trajectories.
+
+More importantly, the end-to-end step time remains favorable. As shown in Table~\ref{tab:wall_clock}, RLCSD is the \emph{third fastest} method overall, behind only GRPO and RLSD. In particular, it is faster than dense-distillation baselines such as OPSD, SDPO, and SRPO. A likely reason is that these methods perform dense token-level distillation over the vocabulary during training, which makes the optimization stage itself much more expensive than the sampled-token modulation used in RLCSD and RLSD. 
+
+\begin{table}[h]
+\centering
+\small
+\caption{Average wall-clock time per training step (seconds) on math reasoning task, using Qwen3-4B as the base model. RLCSD spends more time on \texttt{teacher\_log\_prob} because it uses additional wrong-hint teacher forwards, but this overhead is small relative to rollout generation (\texttt{gen}). In total step time, RLCSD remains the third fastest method overall.}
+\label{tab:wall_clock}
+\begin{tabular}{lccc}
+\toprule
+Method & Gen (s/step) & Teacher log prob (s/step) & Total step (s/step) \\
+\midrule
+GRPO  & 503.78 & --     & 759.01  \\
+OPSD  & 413.92 & 9.552  & 1035.54 \\
+SDPO  & 495.64 & 9.701  & 961.14  \\
+SRPO  & 411.01 & 9.566  & 1011.51 \\
+RLSD  & 412.27 & 9.485  & 812.84  \\
+RLCSD & 500.92 & 14.210 & 891.55  \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+% 投稿前要做的，这一版先不加
+
+% \section{Robustness to Teacher Prompt Style}
+% \label{app:robustness}
+
+% \section{Sensitivity Analysis of Hyper-parameters}
+
+% \section{用own rollout再测一遍所有baseline}
+
+% 在implementation detail lr的部分补一组其他方法用lr=5e-6的数据。
+
+% 以及理论证明等
